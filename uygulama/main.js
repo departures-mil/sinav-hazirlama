@@ -88,6 +88,39 @@ function smoke() {
           kabuk: !!(window.Kabuk && Kabuk.ready), schemes: (FC.look.schemes ? FC.look.schemes() : []),
           tabs: document.querySelectorAll('.tabs button').length, title: document.title, errors: (window.__shErrors || []).slice(0, 5)
         })`);
+        r.oneClickUpdate = await mainWin.webContents.executeJavaScript(`(async () => {
+          const bytes = new Uint8Array([1, 2, 3]);
+          const sha256 = await FC.updater.sha256(bytes);
+          const requests = [];
+          const button = document.querySelector('.topbar .update-act');
+          const host = FC.host.update;
+          const installFull = host.installFull;
+          let finish;
+          const installed = new Promise((resolve) => { finish = resolve; });
+          host.installFull = async (data, meta) => {
+            finish(data.length === bytes.length && meta.targetSha256 === sha256 && !meta.deferred);
+            return 'done';
+          };
+          FC.updater.start({
+            app: 'sinav-hazirlama', repo: 'sinav-hazirlama', version: APP_RELEASE.version,
+            autoCheck: false,
+            fetch: async (url) => {
+              requests.push(url);
+              if (!url.endsWith('latest.json')) return new Response(bytes);
+              return Response.json({
+                schema: 1, app: 'sinav-hazirlama', version: '999.0.0',
+                assets: { 'win-app': { file: 'app.asar', size: bytes.length, sha256 } }
+              });
+            }
+          });
+          const checking = FC.updater.check({ silent: true });
+          button.click();
+          await checking;
+          const updated = await Promise.race([installed, new Promise((resolve) => setTimeout(() => resolve(false), 2000))]);
+          host.installFull = installFull;
+          FC.updater.start({ app: 'sinav-hazirlama', repo: 'sinav-hazirlama', version: APP_RELEASE.version, autoCheck: false });
+          return updated && requests.length === 2 && requests[0].endsWith('latest.json') && requests[1].endsWith('app.asar');
+        })()`);
         // 1.10.4 araçları: alanlar korunur, onay süzgeci, tablo aktarımı, pencereler hatasız açılır
         r.ekplus = await mainWin.webContents.executeJavaScript(`(async () => {
           const a = window.__app, E = window.EK, o = { side: document.querySelectorAll('.ekside [id^=btnPl]').length };

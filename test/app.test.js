@@ -46,7 +46,7 @@ test('paketleme: NSIS, kullanıcı başına, tek tık, tr/en/ar, kendi simgesi; 
 });
 
 test('gömülü ortak çekirdek: sürüm kaydı, modüller, güncelleme planı', () => {
-  for (const f of ['uygulama/cekirdek/VERSION', REN + 'cekirdek/VERSION']) assert.match(R(f), /^ortak-cekirdek [0-9a-f]{40}\n/);
+  for (const f of ['uygulama/cekirdek/VERSION', REN + 'cekirdek/VERSION']) assert.match(R(f), /^ortak-cekirdek [0-9a-f]{40}\r?\n/);
   assert.strictEqual(R('uygulama/cekirdek/VERSION'), R(REN + 'cekirdek/VERSION'));
   delete globalThis.FC;
   require('../uygulama/renderer/cekirdek/fc-core.js');

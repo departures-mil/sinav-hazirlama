@@ -33,6 +33,7 @@ test('Electron: pencere yüklenir, çekirdek başlar, tam ekran', { skip: !elect
   assert.strictEqual(o.topbar, true);
   assert.strictEqual(o.winBtns, 4, 'Küçült · Orta · Tam ekran · Kapat');
   assert.ok(o.sync && o.lan && o.update, 'Eşitle · Wi-Fi · Güncelle');
+  assert.strictEqual(o.oneClickUpdate, true, 'Güncelle ilk tıklamada paketi indirir ve ortak denetimi yeniden başlatmaz');
   assert.strictEqual(o.kabuk, true);
   assert.ok(o.schemes.includes('klasik') && o.schemes[0] === 'falcon', 'klasik şema kayıtlı');
   assert.strictEqual(o.tabs, 3);
