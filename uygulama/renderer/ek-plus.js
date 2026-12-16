@@ -25,6 +25,17 @@
   const safeName = (s) => String(s || 'sinav').replace(/[\\/:*?"<>|\n\r]/g, '').replace(/\s+/g, '-').slice(0, 50) || 'sinav';
 
   Object.assign(window.I18N, {
+    wizTitle: ['Sınav hazırlama sihirbazı', 'Exam preparation wizard', 'معالج إعداد الاختبار'],
+    wizClass: ['Sınıf adı', 'Class name', 'اسم الصف'],
+    wizPlan: ['Konu planına geç', 'Choose topics', 'اختيار المواضيع'],
+    wizReview: ['Taslağı denetle', 'Review draft', 'مراجعة المسودة'],
+    wizBack: ['Plana dön', 'Back to plan', 'العودة إلى الخطة'],
+    wizDraft: ['Taslağı aç', 'Open draft', 'فتح المسودة'],
+    wizExport: ['Çıktıları hazırla', 'Prepare files', 'إعداد الملفات'],
+    wizKeysOk: ['Cevap anahtarı tamam.', 'The answer key is complete.', 'مفتاح الإجابة مكتمل.'],
+    wizTranslations: ['{lang} · {n} soruda eksik çeviri', '{lang} · {n} questions with missing translations', '{lang} · {n} أسئلة بترجمة ناقصة'],
+    wizFolder: ['Çıktı klasörü {path}', 'Output folder {path}', 'مجلد المخرجات {path}'],
+    wizChanged: ['Açık sınav değişti. Sihirbazı yeniden açın.', 'The open exam changed. Reopen the wizard.', 'تغير الاختبار المفتوح. افتح المعالج من جديد.'],
     plSide: ['Kalite ve sınıf', 'Quality & class', 'الجودة والصف'],
     // onay akışı
     plDurum: ['Onay durumu', 'Approval status', 'حالة الاعتماد'],
@@ -374,15 +385,22 @@
     try { if (src.bank && window.Bank) (await window.Bank.load()).bank.questions.forEach((b) => { try { out.push({ q: a.bankToQuestion(b), from: 'bank' }); } catch { /* bozuk */ } }); } catch { /* yok */ }
     return out.filter((x) => x.q && a.isAnswered(x.q));
   }
-  async function planModal(init) {
+  async function planModal(init, wizard) {
     const a = A();
     const body = document.createElement('div');
     const plans = ls.get('ek.planlar', []);
     let plan = { ad: '', rows: [{ konu: '', zor: '', adet: 10 }], src: { exam: true, mine: true, bank: false }, gun: 90, onayli: true, sinifHaric: true, yipHaric: true };
     if (init && Array.isArray(init.rows) && init.rows.length) plan = Object.assign(plan, JSON.parse(JSON.stringify(init)));
     const li = { tr: 0, en: 1, ar: 2 }[a.prefs.uiLang] || 0;
+    const className = wizard?.className ?? sinifNow();
     let pool = null;
-    const loadPool = async () => { pool = null; render(); absorbUse(); pool = await poolFor(plan.src); render(); };
+    let poolRequest = 0;
+    const loadPool = async () => {
+      const request = ++poolRequest;
+      pool = null; render(); absorbUse();
+      const next = await poolFor(plan.src);
+      if (request === poolRequest) { pool = next; render(); }
+    };
     const avail = (r) => (pool ? pool.filter((x) => konuFits(x.q, r.konu) && (!r.zor || x.q.zor === r.zor) && (!plan.onayli || !x.q.durum || x.q.durum === 'o')).length : '…');
     const render = () => {
       const total = plan.rows.reduce((s, r) => s + (+r.adet || 0), 0);
@@ -399,7 +417,7 @@
         <div class="row"><button class="btn" id="ppAdd">${esc(t('plAddRow'))}</button><b>${esc(t('plTotal', { n: total }))}</b></div>
         <div class="row"><b>${esc(t('plSrc'))}:</b>${['exam', 'mine', 'bank'].map((k) => `<label class="chk"><input type="checkbox" data-src="${k}"${plan.src[k] ? ' checked' : ''}> ${esc(t('plSrc' + k[0].toUpperCase() + k.slice(1)))}</label>`).join('')}${pool ? '' : ` <span class="muted">${esc(t('plLoading'))}</span>`}</div>
         <div class="row"><label class="chk">${t('plDays', { i: `<input class="in" type="number" id="ppGun" min="0" max="3650" value="${+plan.gun || 0}" style="width:70px">` })}</label><label class="chk"><input type="checkbox" id="ppOk"${plan.onayli ? ' checked' : ''}> ${esc(t('plOnlyOk'))}</label></div>
-        <div class="row"><label class="chk" title="${esc(t('esPlanSinifTip'))}"><input type="checkbox" id="ppCls"${plan.sinifHaric !== false ? ' checked' : ''}${sinifNow() ? '' : ' disabled'}> ${esc(sinifNow() ? t('esPlanSinif', { s: sinifNow() }) : t('esPlanSinifYok'))}</label><label class="chk"><input type="checkbox" id="ppYip"${plan.yipHaric !== false ? ' checked' : ''}> ${esc(t('esPlanYip', { e: esikNow() }))}</label></div>
+        <div class="row"><label class="chk" title="${esc(t('esPlanSinifTip'))}"><input type="checkbox" id="ppCls"${plan.sinifHaric !== false ? ' checked' : ''}${className ? '' : ' disabled'}> ${esc(className ? t('esPlanSinif', { s: className }) : t('esPlanSinifYok'))}</label><label class="chk"><input type="checkbox" id="ppYip"${plan.yipHaric !== false ? ' checked' : ''}> ${esc(t('esPlanYip', { e: esikNow() }))}</label></div>
         <div class="row"><button class="btn primary" id="ppGo"${total && pool ? '' : ' disabled'}>${esc(t('plMake'))}</button><button class="btn" id="ppSave">${esc(t('plSave'))}</button>${plans.length ? `<button class="btn" id="ppDel">${esc(t('plDel'))}</button>` : ''}</div>`;
       $('#ppAd', body).oninput = (e) => { plan.ad = e.target.value.slice(0, 80); };
       body.querySelectorAll('[data-k]').forEach((i) => { i.onchange = () => { plan.rows[+i.dataset.k].konu = i.value.trim(); render(); }; });
@@ -433,7 +451,7 @@
       for (const r of plan.rows) {
         const want = +r.adet || 0; if (!want) continue;
         // 1.11.2: bu sınıfa daha önce verilen soru hiç alınmaz; yıpranmış soru yalnız başka soru kalmazsa alınır
-        const cls = plan.sinifHaric !== false ? sinifNow() : '';
+        const cls = plan.sinifHaric !== false ? className : '';
         const cand = pool.filter((x) => konuFits(x.q, r.konu) && (!r.zor || x.q.zor === r.zor) && (!plan.onayli || !x.q.durum || x.q.durum === 'o') && !taken.has(fp(x.q)) && !(cls && givenTo(x.q, cls, used)));
         const fresh = [], old = [];
         cand.forEach((x) => { const u = lastUse(x.q, used); if ((u && plan.gun && u[0] > limit) || (plan.yipHaric !== false && isWorn(x.q, used))) old.push({ x, t: u ? u[0] : 0 }); else fresh.push(x); });
@@ -449,7 +467,8 @@
       ex.school = JSON.parse(JSON.stringify(a.exam.school)); ex.settings = JSON.parse(JSON.stringify(a.exam.settings)); ex.instructions = JSON.parse(JSON.stringify(a.exam.instructions));
       const name = plan.ad || t('plPlanTitle');
       ex.title = { tr: name, en: name, ar: name };
-      ex.questions = picked.map((q) => { const c = JSON.parse(JSON.stringify(q)); c.id = a.newQuestion().id; delete c.ist; delete c.gecmis; return c; });
+      ex.questions = picked.map((q) => { const c = structuredClone(q); c.id = a.newQuestion().id; delete c.ist; delete c.gecmis; return c; });
+      if (wizard) { m.close(); wizard.review(ex, short, oldUsed, plan); return; }
       if (short.length) a.toast(t('plShort', { l: short.join(', ') }), 'warn', [], 9000);
       if (oldUsed) a.toast(t('plOldUsed', { n: oldUsed }), 'warn', [], 7000);
       if (await a.confirmBox(t('plMadeQ', { n: ex.questions.length }))) { m.close(); await a.openExamObject(ex, 'plan-oncesi'); }
@@ -459,12 +478,71 @@
     loadPool();
   }
 
+
+  function wizardModal() {
+    const a = A();
+    const body = document.createElement('div');
+    body.innerHTML = '<label>' + esc(t('wizClass')) + ' <input class="in" id="wizClass" maxlength="40" dir="auto"></label>';
+    $('#wizClass', body).value = sinifNow();
+    a.modal({ title: t('wizTitle'), body, buttons: [
+      { label: t('close'), onClick: close => close() },
+      { label: t('wizPlan'), cls: 'primary', onClick: close => {
+        const className = $('#wizClass', body).value.trim();
+        close();
+        const wizard = { className, review(ex, short, oldUsed, plan) {
+          const review = document.createElement('div');
+          const missingKeys = ex.questions.filter(q => !a.isAnswered(q)).length;
+          const missingTranslations = LK.map(lang => {
+            const missing = ex.questions.filter(q => {
+              if (!q.text[lang]?.trim() && !q.img) return true;
+              return q.options.slice(0, ex.settings.optionCount).some((option, i) =>
+                LK.some(l => option[l]?.trim()) && !option[lang]?.trim() && !q.oimg?.[i]);
+            }).length;
+            return t('wizTranslations', { lang: window.LANGS[lang], n: missing });
+          });
+          const notices = [
+            t('plTotal', { n: ex.questions.length }),
+            ...(missingKeys ? [t('answersMissingWarn', { n: missingKeys })] : [t('wizKeysOk')]),
+            ...missingTranslations,
+            ...(short.length ? [t('plShort', { l: short.join(', ') })] : []),
+            ...(oldUsed ? [t('plOldUsed', { n: oldUsed })] : []),
+            ...(ex.questions.length > 100 ? [t('omrMax')] : []),
+          ];
+          review.innerHTML = '<ul>' + notices.map(text => '<li dir="auto">' + esc(text) + '</li>').join('') + '</ul>';
+          let opening = false;
+          a.modal({ title: t('wizReview'), body: review, buttons: [
+            { label: t('wizBack'), onClick: closeReview => { if (!opening) { closeReview(); planModal(plan, wizard); } } },
+            { label: t('wizDraft'), onClick: closeReview => open(closeReview, false) },
+            { label: t('wizExport'), cls: 'primary', onClick: closeReview => open(closeReview, true) },
+          ] });
+          async function open(closeReview, exportPackage) {
+            if (opening) return;
+            opening = true;
+            try {
+              await a.openExamObject(ex, 'sihirbaz-oncesi');
+              a.prefs.sinif = className;
+              a.savePrefs();
+              closeReview();
+              if (exportPackage) kitModal(true);
+            } catch (error) {
+              opening = false;
+              a.toast(t('error') + ': ' + error.message, 'err');
+            }
+          }
+        } };
+        planModal(undefined, wizard);
+      } },
+    ] });
+  }
+
   /* ---------------- A/B/C/D kitapçık ---------------- */
-  function kitModal() {
+  function kitModal(batch = false) {
     const a = A();
     const body = document.createElement('div');
     const p = { n: 2, shQ: true, shO: true, aKeep: true, omr: true, ...(a.prefs.kit || {}) };
     const qs = EK.examQsFor ? EK.examQsFor({}) : a.liveQs();
+    const exam = a.exam;
+    const files = [];
     body.innerHTML = `<p class="help">${esc(t('plKitHelp'))}</p>
       <div class="row"><label>${esc(t('plKitN'))} <select class="in" id="kN" style="width:auto">${[2, 3, 4].map((n) => `<option${p.n === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>${esc(t('outputLang'))} <select class="in" id="kL" style="width:auto">${LK.map((k) => `<option value="${k}">${window.LANGS[k]}</option>`).join('')}</select></label>
@@ -479,6 +557,7 @@
       a.prefs.kit = o; a.savePrefs();
       const lang = $('#kL', body).value, kind = $('#kK', body).value;
       const nOpt = a.S().optionCount;
+      if (batch && (a.exam.id !== exam.id || (o.omr && qs.length > 100))) { a.toast(t(a.exam.id !== exam.id ? 'wizChanged' : 'omrMax'), 'warn'); return; }
       const Lx = window.LETTERS[lang];
       const books = [];
       for (let b = 0; b < o.n; b++) {
@@ -495,15 +574,19 @@
       }
       $('#kGo', body).disabled = true;
       try {
-        const title0 = pickL(a.exam.title, lang) || a.examName(a.exam);
+        const title0 = pickL(exam.title, lang) || a.examName(exam);
+        files.length = 0;
+        const pdf = async (req) => { if (batch) files.push({ ...req, kind: 'pdf' }); else await api().makePdf(req); };
         for (const bk of books) {
           $('#kSt', body).textContent = t('plKitBusy', { l: bk.letter });
           const model = a.buildModel('student', lang, { sections: { test: true, scen: false, vocab: false }, qList: bk.clones });
           model.title = `${title0} — ${t('plKitapcik', null, lang)} ${bk.letter}`;
           await EK.prepareModelImages(model);
           const fileName = `${safeName(title0)}-${t('plKitapcik', null, 'tr')}-${bk.letter}-${lang}`.replace(/\s+/g, '-');
-          if (kind === 'docx') await api().makeDocx({ model, fileName });
-          else await api().makePdf({ html: window.buildHtml(model), pageNumbers: model.pageNumbers, footerLabel: model.labels.page, margins: model.margins, action: 'save', fileName });
+          if (kind === 'docx') {
+            if (batch) files.push({ model, fileName, kind });
+            else await api().makeDocx({ model, fileName });
+          } else await pdf({ html: window.buildHtml(model), pageNumbers: model.pageNumbers, footerLabel: model.labels.page, margins: model.margins, action: 'save', fileName });
         }
         // tüm kitapçıkların cevap anahtarı (tek PDF)
         const rtl = lang === 'ar';
@@ -512,29 +595,39 @@
         const keyHtml = `<!doctype html><html lang="${lang}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><style>body{font-family:Arial,"Noto Sans Arabic",Tahoma,sans-serif;font-size:10pt}h2{font-size:14pt;margin:0 0 6pt}table{border-collapse:collapse;width:100%}td,th{border:.5pt solid #888;padding:2pt 5pt;text-align:center}small{color:#666}tr{break-inside:avoid}</style></head><body>
           <h2>${esc(T('plKitKeyTitle'))} — ${esc(title0)}</h2><p><small>(${esc(T('plKitMaster'))})</small></p>
           <table><thead><tr><th>#</th>${books.map((bk) => `<th>${esc(T('plKitapcik'))} ${esc(bk.letter)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
-        await api().makePdf({ html: keyHtml, pageNumbers: true, footerLabel: '', margins: { top: 1.5, bottom: 1.5, left: 1.5, right: 1.5 }, action: 'save', fileName: `${safeName(title0)}-cevap-anahtari-kitapciklar`, noTemplate: true });
+        await pdf({ html: keyHtml, pageNumbers: true, footerLabel: '', margins: { top: 1.5, bottom: 1.5, left: 1.5, right: 1.5 }, action: 'save', fileName: `${safeName(title0)}-cevap-anahtari-kitapciklar`, noTemplate: true });
         // optik formlar: kitapçık başına form kaydı (şık sırasıyla) + tek PDF
+        const forms = {};
         if (o.omr && EK.formHtml && EK.sonucRead) {
           if (qs.length > 100) a.toast(t('omrMax'), 'warn');
-          const d = await EK.sonucRead(a.exam.id);
+          const baseId = Date.now().toString(36).toUpperCase();
           const parts = [];
           let head = '';
           books.forEach((bk, bi) => {
-            const formId = 'K' + bk.letter.replace(/[^A-Za-z]/g, '') + (Date.now() + bi).toString(36).slice(-4).toUpperCase();
+            const formId = 'K' + (bi + 1) + baseId.slice(-5);
             const n = Math.min(100, qs.length);
-            d.formlar[formId] = { t: Date.now() + bi, qids: bk.order.slice(0, n).map((qi) => qs[qi].id), perm: bk.perm.slice(0, n), kitapcik: bk.letter, lang };
-            const h = EK.formHtml({ lang, formId, n, title: `${title0} — ${T('plKitapcik')} ${bk.letter}`, school: pickL(a.exam.school, lang), copies: 1 });
+            forms[formId] = { t: Date.now() + bi, qids: bk.order.slice(0, n).map((qi) => qs[qi].id), perm: bk.perm.slice(0, n), key: Object.fromEntries(qs.map(q => [q.id, a.isAnswered(q) ? q.correct : -1])), nOpt, kitapcik: bk.letter, lang };
+            const h = EK.formHtml({ lang, formId, n, title: `${title0} — ${T('plKitapcik')} ${bk.letter}`, school: pickL(exam.school, lang), copies: 1 });
             if (!head) head = h.split('<body>')[0];
             parts.push(h.split('<body>')[1].split('</body>')[0]);
           });
-          await EK.sonucWrite(d);
-          await api().makePdf({ html: head + '<body>' + parts.join('') + '</body></html>', pageNumbers: false, margins: { top: 0, bottom: 0, left: 0, right: 0 }, action: 'save', fileName: `${safeName(title0)}-optik-formlar-kitapciklar`, noTemplate: true });
+          await pdf({ html: head + '<body>' + parts.join('') + '</body></html>', pageNumbers: false, margins: { top: 0, bottom: 0, left: 0, right: 0 }, action: 'save', fileName: `${safeName(title0)}-optik-formlar-kitapciklar`, noTemplate: true });
         }
-        markUsed(qs.map((q) => q.id), a.examName(a.exam));
-        $('#kSt', body).textContent = '';
+        if (batch) {
+          const output = await api().saveExamPackage(files);
+          if (output.canceled) { $('#kSt', body).textContent = ''; return; }
+          $('#kSt', body).textContent = t('wizFolder', { path: output.path });
+        }
+        if (Object.keys(forms).length) {
+          const data = await EK.sonucRead(exam.id);
+          Object.assign(data.formlar, forms);
+          await EK.sonucWrite(data);
+        }
+        if (a.exam.id === exam.id) markUsed(qs.map(q => q.id), a.examName(exam));
+        if (!batch) $('#kSt', body).textContent = '';
         a.toast(t('plKitDone', { n: books.length }), 'ok');
       } catch (e) { a.toast(t('error') + ': ' + e.message, 'err', [], 9000); }
-      $('#kGo', body).disabled = false;
+      finally { $('#kGo', body).disabled = false; }
     };
     a.modal({ title: t('plKitTitle'), body, wide: true, buttons: [{ label: t('close'), onClick: (c) => c() }] });
   }
@@ -777,9 +870,10 @@
   }
 
   Object.assign(EK, { markUsed, lastUse, usesOf, useCount, givenTo, isWorn, absorbUse, sinifNow, esikNow, poolFor, fp, onayModal, revModal, planModal, kitModal, glossaryModal, importModal, backupModal, applyGlossary, parseRows, konuFits });
+  EK.addSide('btnExamWizard', () => t('wizTitle'), wizardModal);
   EK.addSide('btnPlOnay', () => t('plOnayBtn'), onayModal);
-  EK.addSide('btnPlPlan', () => t('plPlanBtn'), planModal);
-  EK.addSide('btnPlKit', () => t('plKitBtn'), kitModal);
+  EK.addSide('btnPlPlan', () => t('plPlanBtn'), () => planModal());
+  EK.addSide('btnPlKit', () => t('plKitBtn'), () => kitModal());
   EK.addSide('btnPlRev', () => t('plRevBtn'), revModal);
   EK.addSide('btnPlGl', () => t('plGlBtn'), glossaryModal);
   EK.addSide('btnPlImp', () => t('plImpBtn'), importModal);

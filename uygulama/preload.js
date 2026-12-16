@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('api', {
   focusWin: inv('app:focus'),
   makePdf: inv('pdf:make'),
   makeDocx: inv('docx:make'),
+  saveExamPackage: inv('exam:savePackage'),
   translate: inv('translate'),
   translateDict: inv('translate:dict'),
   archiveRead: inv('archive:read'),
@@ -58,7 +59,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // 1.10.1: genel arama, sonuçlar (optik okuma), çevrimiçi sınav, QR
   dizin: { search: inv('dizin:search'), get: inv('dizin:get'), rebuild: inv('dizin:rebuild') },
-  sonuc: { read: inv('sonuc:read'), write: inv('sonuc:write') },
+  sonuc: { read: inv('sonuc:read'), write: inv('sonuc:write'), correct: inv('sonuc:correct') },
   yedek: { simdi: inv('yedek:simdi'), dogrula: inv('yedek:dogrula') },
   canli: {
     start: inv('canli:start'), status: inv('canli:status'), setOpen: inv('canli:setOpen'), allowRe: inv('canli:allowRe'), finishAll: inv('canli:finishAll'),

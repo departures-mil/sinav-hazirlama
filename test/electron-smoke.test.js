@@ -67,5 +67,6 @@ test('Electron: pencere yüklenir, çekirdek başlar, tam ekran', { skip: !elect
   assert.ok(rl.usage, 'Ayarlar: kullanım limitleri'); assert.ok(rl.contactLast, 'Ayarlar: admin ile iletişim en sonda'); assert.ok(rl.yz, 'Ayarlar: çevrimdışı yapay zekâ kartı');
   assert.ok(rl.progress, 'güncelleme: kalan MB, hız, yalnızca değişen kısımlar');
   assert.ok(rl.offlineTr && rl.offlineOcr, 'çevrimdışı çeviri ve OCR');
+  assert.deepStrictEqual(o.examWorkflow, { className: 'A1', preview: true, forms: 2, points: [1, 1], journal: 1, pdfs: 4 });
   assert.strictEqual(o.ok, true);
 });

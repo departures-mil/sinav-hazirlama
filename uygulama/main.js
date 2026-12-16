@@ -188,6 +188,69 @@ function smoke() {
           FC.look.setTheme('dark'); s.remove();
           return o;
         } catch (e) { return { err: String(e && e.stack || e).slice(0, 600) }; } })()`);
+        const smokeOutput = fs.mkdtempSync(path.join(app.getPath('userData'), 'wizard-'));
+        const showDirectory = dialog.showOpenDialog;
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [smokeOutput] });
+        try {
+          r.examWorkflow = await mainWin.webContents.executeJavaScript(`(async () => {
+            const a = window.__app, EK = window.EK;
+            const waitFor = async (read) => {
+              for (let i = 0; i < 120; i++) {
+                const value = await read();
+                if (value) return value;
+                await new Promise(resolve => setTimeout(resolve, 100));
+              }
+              throw new Error('Sınav sihirbazı durumu zaman aşımına uğradı.');
+            };
+            const button = key => Array.from(document.querySelectorAll('#modalRoot button')).find(b => b.textContent.trim() === window.t(key));
+            const ex = a.newExam();
+            ex.title.tr = 'Sihirbaz örneği';
+            const q = a.newQuestion();
+            q.text.tr = 'Birinci soru?'; q.options[0].tr = 'Bir'; q.options[1].tr = 'İki'; q.correct = 0;
+            q.konu = 'Deneme';
+            ex.questions = [q];
+            await a.openExamObject(ex, 'smoke-wizard');
+            document.querySelector('#btnExamWizard').click();
+            document.querySelector('#wizClass').value = 'A1';
+            button('wizPlan').click();
+            const go = await waitFor(() => {
+              const el = document.querySelector('#ppGo');
+              return el && !el.disabled && el;
+            });
+            go.click();
+            (await waitFor(() => button('wizExport'))).click();
+            const exportButton = await waitFor(() => document.querySelector('#kGo'));
+            exportButton.click();
+            await waitFor(() => !exportButton.disabled);
+            const draft = a.exam;
+            const data = await EK.sonucRead(draft.id);
+            const forms = Object.entries(data.formlar);
+            if (forms.length !== 2 || draft.questions.length !== 1) throw Error('Kitapçık veya optik form eksik.');
+            const id = draft.questions[0].id;
+            const original = data;
+            data.okumalar = [{ id: 'smoke', t: Date.now(), formId: forms[0][0], answers: { [id]: 1 }, ad: 'Test', no: '1' }];
+            await EK.sonucWrite(data);
+            document.querySelectorAll('#modalRoot > *').forEach(el => el.remove());
+            await EK.analysisModal();
+            document.querySelector('#anCorrect').click();
+            document.querySelector('#scChoices input[value="1"]').checked = true;
+            document.querySelector('#scChoices').dispatchEvent(new Event('change'));
+            const preview = document.querySelector('#scPreview').textContent;
+            document.querySelector('#scReason').value = 'Test gerekçesi';
+            button('save').click();
+            await waitFor(() => document.querySelector('#anCorrect'));
+            await EK.sonucWrite(original);
+            const saved = await EK.sonucRead(draft.id);
+            const row = { qids: [id], answers: { [id]: 1 }, key: { [id]: 0 } };
+            const result = EK.analyse(draft, [row, { ...row, src: 'live' }], saved.puanDuzeltmeleri);
+            return { className: a.prefs.sinif, preview: preview.includes('0/1') && preview.includes('1/1'),
+              forms: forms.length, points: result.studs.map(student => student.c), journal: saved.puanDuzeltmeleri.length };
+          })()`);
+          const folder = fs.readdirSync(smokeOutput)[0];
+          r.examWorkflow.pdfs = folder ? fs.readdirSync(path.join(smokeOutput, folder)).filter(file => file.endsWith('.pdf')).length : 0;
+        } finally {
+          dialog.showOpenDialog = showDirectory;
+        }
         r.fullscreen = mainWin.isFullScreen(); r.appVersion = app.getVersion();
         r.errors = r.errors.concat(consoleErrors.filter((m) => !/net::|Failed to load resource|ERR_|raw\.githubusercontent|github\.com/.test(m)));
         clearTimeout(fail);
@@ -327,13 +390,16 @@ ipcMain.handle('dizin:rebuild', () => dizin().rebuild());
 /* ---------------- 1.10.1: sonuçlar (optik okuma) ---------------- */
 const sonucDir = () => path.join(app.getPath('userData'), 'sonuclar');
 const sonucFile = (id) => path.join(sonucDir(), String(id || 'x').replace(/[^A-Za-z0-9-]/g, '').slice(0, 60) + '.json');
-ipcMain.handle('sonuc:read', (e, examId) => { try { return JSON.parse(fs.readFileSync(sonucFile(examId), 'utf8')); } catch { return null; } });
-ipcMain.handle('sonuc:write', (e, examId, data) => {
+function readResults(examId) {
+  try { return JSON.parse(fs.readFileSync(sonucFile(examId), 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+function writeResults(examId, data) {
   fs.mkdirSync(path.join(sonucDir(), 'yedek'), { recursive: true });
   const f = sonucFile(examId);
   // her yazışta önceki hâl yedeklenir (son 100)
   if (fs.existsSync(f)) {
-    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+    const stamp = new Date().toISOString().replace(/[:T.]/g, '-').slice(0, 23);
     fs.copyFileSync(f, path.join(sonucDir(), 'yedek', path.basename(f, '.json') + '-' + stamp + '.json'));
     const old = fs.readdirSync(path.join(sonucDir(), 'yedek')).sort();
     old.slice(0, Math.max(0, old.length - 100)).forEach((x) => fs.rmSync(path.join(sonucDir(), 'yedek', x), { force: true }));
@@ -341,6 +407,27 @@ ipcMain.handle('sonuc:write', (e, examId, data) => {
   fs.writeFileSync(f + '.tmp', JSON.stringify(data), 'utf8');
   fs.renameSync(f + '.tmp', f);
   return true;
+}
+ipcMain.handle('sonuc:read', (_e, examId) => { try { return readResults(examId); } catch { return null; } });
+ipcMain.handle('sonuc:write', (_e, examId, data) => {
+  const current = readResults(examId);
+  return writeResults(examId, { ...data, puanDuzeltmeleri: current?.puanDuzeltmeleri ?? [] });
+});
+ipcMain.handle('sonuc:correct', (_e, examId, expected, change) => {
+  const { questionId, choices, reason } = change || {};
+  if (!/^[A-Za-z0-9]{6,40}$/.test(examId) || typeof questionId !== 'string' ||
+      !questionId || questionId.length > 100 || typeof reason !== 'string' || !reason.trim() ||
+      (choices !== null && (!Array.isArray(choices) || choices.length > 5 ||
+        choices.some(value => !Number.isInteger(value) || value < 0 || value >= 5)))) {
+    throw new Error('INVALID_SCORE_CORRECTION');
+  }
+  const data = readResults(examId) ?? { examId, formlar: {}, okumalar: [] };
+  const history = data.puanDuzeltmeleri ?? [];
+  if (history.length !== expected) throw new Error('SCORE_CORRECTION_CHANGED');
+  const entry = { questionId, choices: choices === null ? null : [...new Set(choices)].sort(), reason: reason.trim().slice(0, 240), time: Date.now() };
+  const next = [...history, entry];
+  writeResults(examId, { ...data, puanDuzeltmeleri: next });
+  return next;
 });
 
 /* ---------------- 1.10.1: çevrimiçi sınav (aynı ağ) ---------------- */
@@ -607,6 +694,39 @@ ipcMain.handle('preview:save', async (e, id) => {
 ipcMain.handle('preview:open', (e, file) => shell.openPath(file));
 
 /* ---------------- DOCX output ---------------- */
+ipcMain.handle('exam:savePackage', async (_e, files) => {
+  if (!Array.isArray(files) || files.length < 2 || files.length > 6) throw new Error('INVALID_EXAM_PACKAGE');
+  const names = files.map(({ fileName, kind }) => {
+    if (typeof fileName !== 'string' || !fileName || fileName.length > 150 ||
+        /[\\/:*?"<>|\u0000-\u001f]/u.test(fileName) || !['pdf', 'docx'].includes(kind)) {
+      throw new Error('INVALID_EXAM_PACKAGE');
+    }
+    return fileName + '.' + kind;
+  });
+  if (new Set(names.map(name => name.toLowerCase())).size !== names.length) throw new Error('INVALID_EXAM_PACKAGE');
+  const choice = await dialog.showOpenDialog(mainWin, { defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
+  if (choice.canceled || !choice.filePaths[0]) return { canceled: true };
+  const documents = [];
+  const meta = tpl.getMeta(tplDir());
+  for (const file of files) {
+    documents.push(file.kind === 'pdf' ? await makePdf(file) : await buildDocx(file.model, { meta, tplDir: tplDir() }));
+  }
+  const folder = fs.mkdtempSync(path.join(choice.filePaths[0], 'Sinav-'));
+  const created = [];
+  try {
+    names.forEach((name, index) => {
+      const target = path.join(folder, name);
+      created.push(target);
+      fs.writeFileSync(target, documents[index], { flag: 'wx' });
+    });
+  } catch (error) {
+    created.forEach(file => fs.rmSync(file, { force: true }));
+    fs.rmdirSync(folder);
+    throw error;
+  }
+  return { path: folder };
+});
+
 ipcMain.handle('docx:make', async (e, req) => {
   const meta = tpl.getMeta(tplDir());
   const buf = await buildDocx(req.model, { meta, tplDir: tplDir() });

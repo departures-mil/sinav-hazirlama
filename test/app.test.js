@@ -64,6 +64,21 @@ test('gömülü ortak çekirdek: sürüm kaydı, modüller, güncelleme planı',
   assert.strictEqual(FC.updater.plan(man, Object.assign({}, o, { version: '1.11.0' })), null);
 });
 
+test('optik ve canlı sınav için özgün anahtar, çoklu doğru, iptal ve geri alma', () => {
+  const { rulesFrom, acceptedChoices, score } = require('../uygulama/renderer/puanlama.js');
+  const current = new Map([['q1', 2], ['q2', 0]]);
+  const rows = [{ q1: 0, q2: 0 }, { q1: 1, q2: -2 }];
+  const snapshot = { q1: 0, q2: 0 };
+  const grade = (row, history, key = snapshot) => score(Object.keys(snapshot), row,
+    id => acceptedChoices(current, key, rulesFrom(history), id));
+  const history = [{ questionId: 'q1', choices: [0, 1] }, { questionId: 'q2', choices: [] }];
+  assert.deepStrictEqual(grade(rows[0], []), { c: 2, w: 0, b: 0, mu: 0, n: 2 });
+  assert.deepStrictEqual(grade(rows[1], []), { c: 0, w: 1, b: 0, mu: 1, n: 2 });
+  for (const row of rows) assert.deepStrictEqual(grade(row, history), { c: 1, w: 0, b: 0, mu: 0, n: 1 });
+  assert.strictEqual(grade(rows[0], [], null).c, 1);
+  assert.strictEqual(grade(rows[1], [...history, { questionId: 'q1', choices: null }]).c, 0);
+});
+
 test('FCD1 yama uygulayıcı (Electron ana süreç) — FORMAT.md test vektörü', () => {
   const { applyFcd1 } = require('../uygulama/cekirdek/electron/fcd1.js');
   const zlib = require('zlib');

@@ -45,6 +45,7 @@ function createCanli({ dir, pageHtml, scanHtml, onChange, onScan, log }) {
       id: s.id, title: s.title, code: s.code, open: s.open, dur: s.dur, createdAt: s.createdAt, examId: s.examId, n: s.questions.length,
       urls: L.port ? addrs().map((a) => `http://${a}:${L.port}/`) : [], port: L.port,
       students: Object.values(s.students).map((x) => ({ id: x.id, ad: x.ad, no: x.no, start: x.start, end: x.end, done: !!x.done, answers: x.answers, last: x.last, allowRe: !!x.allowRe, ip: x.ip, olay: x.olay ? x.olay.n : 0, olayLog: x.olay ? x.olay.log.slice(-10) : [] })),
+      qids: s.questions.map(q => q.id), key: s.key,
       guvenli: !!s.guvenli,
     };
   };
