@@ -107,6 +107,7 @@
     plKitOmr: ['Her kitapçığa optik form (tek PDF)', 'Answer sheet for each booklet (one PDF)', 'نموذج إجابة لكل كتيّب (ملف PDF واحد)'],
     plKitGo: ['Kitapçıkları hazırla', 'Prepare booklets', 'تجهيز الكتيّبات'],
     plKitKeyTitle: ['Cevap anahtarı — tüm kitapçıklar', 'Answer key — all booklets', 'مفتاح الإجابة — جميع الكتيّبات'],
+    plKitBalance: ['Kitapçık dağılımı', 'Booklet distribution', 'توزيع الكتيّبات'],
     plKitMaster: ['Asıl no', 'Master no.', 'الرقم الأصلي'],
     plKitDone: ['{n} kitapçık hazırlandı.', '{n} booklets prepared.', 'جُهّز {n} كتيّبات.'],
     plKitBusy: ['Kitapçık {l} hazırlanıyor…', 'Preparing booklet {l}…', 'جارٍ تجهيز الكتيّب {l}…'],
@@ -536,6 +537,30 @@
   }
 
   /* ---------------- A/B/C/D kitapçık ---------------- */
+  function bookletDistribution(books, lang) {
+    const text = (key) => t(key, null, lang);
+    function table(label, counts) {
+      const keys = [...new Set(counts.flatMap((book) => [...book.keys()]))];
+      if (!keys.length) return '';
+      return `<table class="antable"><thead><tr><th>${esc(label)}</th>${books.map((bk) => `<th>${esc(bk.letter)}</th>`).join('')}</tr></thead><tbody>${keys.map((key) =>
+        `<tr><th>${esc(key)}</th>${counts.map((book) => `<td>${book.get(key) || 0}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    }
+    function count(keyFor) {
+      return books.map((bk) => {
+        const totals = new Map();
+        for (const q of bk.clones) {
+          const key = keyFor(q);
+          totals.set(key, (totals.get(key) || 0) + 1);
+        }
+        return totals;
+      });
+    }
+    const difficulties = { k: 'ekZor_k', o: 'ekZor_o', z: 'ekZor_z' };
+    return `<h3>${esc(text('plKitBalance'))}</h3>` +
+      table(text('ekKonu'), count((q) => String(q.konu || '').trim() || text('ekKonuNone'))) +
+      table(text('ekZor'), count((q) => text(difficulties[q.zor] || 'ekZorNone')));
+  }
+
   function kitModal(batch = false) {
     const a = A();
     const body = document.createElement('div');
@@ -550,8 +575,15 @@
       <div class="row"><label class="chk"><input type="checkbox" id="kQ"${p.shQ ? ' checked' : ''}> ${esc(t('plKitShQ'))}</label><label class="chk"><input type="checkbox" id="kO"${p.shO ? ' checked' : ''}> ${esc(t('plKitShO'))}</label>
         <label class="chk"><input type="checkbox" id="kA"${p.aKeep ? ' checked' : ''}> ${esc(t('plKitAKeep'))}</label><label class="chk"><input type="checkbox" id="kM"${p.omr ? ' checked' : ''}> ${esc(t('plKitOmr'))}</label></div>
       <div class="row"><b>${esc(t('plTotal', { n: qs.length }))}</b>${qs.some((q) => !a.isAnswered(q)) ? `<span class="status">⚠ ${esc(t('answersMissingWarn', { n: qs.filter((q) => !a.isAnswered(q)).length }))}</span>` : ''}</div>
-      <div class="row"><button class="btn primary" id="kGo"${qs.length ? '' : ' disabled'}>${esc(t('plKitGo'))}</button><span id="kSt" class="muted"></span></div>`;
+      <div id="kDistribution"></div><div class="row"><button class="btn primary" id="kGo"${qs.length ? '' : ' disabled'}>${esc(t('plKitGo'))}</button><span id="kSt" class="muted"></span></div>`;
     $('#kL', body).value = a.CL();
+    const showDistribution = () => {
+      const lang = $('#kL', body).value;
+      const letters = window.LETTERS[lang].slice(0, +$('#kN', body).value);
+      $('#kDistribution', body).innerHTML = qs.length ? bookletDistribution(letters.map((letter) => ({ letter, clones: qs })), lang) : '';
+    };
+    $('#kN', body).onchange = $('#kL', body).onchange = showDistribution;
+    showDistribution();
     $('#kGo', body).onclick = async () => {
       const o = { n: +$('#kN', body).value, shQ: $('#kQ', body).checked, shO: $('#kO', body).checked, aKeep: $('#kA', body).checked, omr: $('#kM', body).checked };
       a.prefs.kit = o; a.savePrefs();
@@ -594,7 +626,7 @@
         const rows = qs.map((_, i) => `<tr><td><b>${i + 1}</b></td>${books.map((bk) => { const c = bk.clones[i]; return `<td>${c.correct >= 0 ? Lx[c.correct] : '—'} <small>(${bk.order[i] + 1})</small></td>`; }).join('')}</tr>`).join('');
         const keyHtml = `<!doctype html><html lang="${lang}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><style>body{font-family:Arial,"Noto Sans Arabic",Tahoma,sans-serif;font-size:10pt}h2{font-size:14pt;margin:0 0 6pt}table{border-collapse:collapse;width:100%}td,th{border:.5pt solid #888;padding:2pt 5pt;text-align:center}small{color:#666}tr{break-inside:avoid}</style></head><body>
           <h2>${esc(T('plKitKeyTitle'))} — ${esc(title0)}</h2><p><small>(${esc(T('plKitMaster'))})</small></p>
-          <table><thead><tr><th>#</th>${books.map((bk) => `<th>${esc(T('plKitapcik'))} ${esc(bk.letter)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></body></html>`;
+          <table><thead><tr><th>#</th>${books.map((bk) => `<th>${esc(T('plKitapcik'))} ${esc(bk.letter)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>${bookletDistribution(books, lang)}</body></html>`;
         await pdf({ html: keyHtml, pageNumbers: true, footerLabel: '', margins: { top: 1.5, bottom: 1.5, left: 1.5, right: 1.5 }, action: 'save', fileName: `${safeName(title0)}-cevap-anahtari-kitapciklar`, noTemplate: true });
         // optik formlar: kitapçık başına form kaydı (şık sırasıyla) + tek PDF
         const forms = {};
