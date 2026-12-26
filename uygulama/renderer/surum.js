@@ -1,9 +1,9 @@
 /* OTOMATİK: node tools/surum.js (kaynak: package.json + release-notes.json). Elle düzenlemeyin. */
 window.APP_RELEASE = {
- "version": "1.12.2",
+ "version": "1.13.0",
  "notes": {
-  "tr": "Yeni sürüm bulunduğunda açılışta güncelleme veya erteleme seçeneği gösterilir.",
-  "en": "Choose to install or defer a new update at startup.",
-  "ar": "اختر تثبيت التحديث الجديد أو تأجيله عند بدء التشغيل."
+  "tr": "Kitapçık çıkışı öncesinde hataları kontrol edin, sınav arşivini açın, kayıtlı sihirbaz planına dönün ve puan düzeltmelerini geri alın.",
+  "en": "Check booklets before export, open archived exams, resume a wizard plan and undo score corrections.",
+  "ar": "راجع الكتيبات قبل التصدير وافتح أرشيف الاختبارات واستأنف الخطة وتراجع عن تصحيح الدرجات."
  }
 };

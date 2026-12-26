@@ -13,6 +13,7 @@
   const Scores = window.ExamScores;
 
   Object.assign(window.I18N, {
+    sc_undo: ['Önceki düzeltmeyi geri al', 'Undo previous correction', 'تراجع عن التصحيح السابق'],
     scTitle: ['Puan düzeltme', 'Score correction', 'تصحيح الدرجات'],
     scHelp: ['Asıl soru sırasındaki şıkları kullanın. Düzeltme bu sınavın optik formlarına ve canlı oturumlarına uygulanır. Öğrenci cevapları saklanır.', 'Use the choices in the original question order. The correction applies to this exam’s answer sheets and live sessions. Student answers are preserved.', 'استخدم الخيارات حسب ترتيب السؤال الأصلي. يسري التصحيح على أوراق هذا الاختبار وجلساته المباشرة، وتُحفظ إجابات الطلاب.'],
     scAction: ['İşlem', 'Action', 'الإجراء'],
@@ -202,9 +203,13 @@
     const make = async (action) => {
       if (!qs.length) return a.toast(t('nothingToOutput'), 'warn');
       const lang = $('#omLang', body).value;
+      const checks = EK.checkQuestions(qs, lang, a.S().optionCount);
+      if (checks.errors.length) return a.toast(checks.errors.join(' • '), 'warn');
+      if (checks.warnings.length && !await a.confirmBox(checks.warnings.join(' • '))) return;
       const d = await sonucRead(a.exam.id);
       const formId = 'F' + Date.now().toString(36).slice(-5).toUpperCase();
       d.formlar[formId] = { t: Date.now(), qids: qs.map((q) => q.id), key: Object.fromEntries(qs.map(q => [q.id, a.isAnswered(q) ? q.correct : -1])), nOpt: a.S().optionCount, lang };
+      if (action === 'save') await api().archiveExam({ exam: a.exam, questions: qs, lang, forms: { [formId]: d.formlar[formId] } });
       await sonucWrite(d);
       const html = formHtml({ lang, formId, n: qs.length, title: pickL(a.exam.title, lang), school: pickL(a.exam.school, lang), copies: Math.max(1, Math.min(200, +$('#omCopies', body).value || 1)) });
       const r = await api().makePdf({ html, pageNumbers: false, margins: { top: 0, bottom: 0, left: 0, right: 0 }, action, fileName: (a.examName(a.exam) || 'sinav').replace(/[\\/:*?"<>|]/g, '').slice(0, 50) + '-optik-form', noTemplate: true });
@@ -413,7 +418,13 @@
         a.prefs.live = { dur: o.dur, shQ: o.shuffleQ, shO: o.shuffleO, guv: o.guvenli }; a.savePrefs();
         o.qs = examQsFor({ tag: $('#lvTag', body).value, konu: $('#lvKonu', body).value });
         if (!o.qs.length) { $('#lvErr', body).textContent = t('nothingToOutput'); return; }
-        const r = await api().canli.start(livePayload(o));
+        const checks = EK.checkQuestions(o.qs, o.lang, a.S().optionCount);
+        if (checks.errors.length) { $('#lvErr', body).textContent = checks.errors.join(' • '); return; }
+        if (checks.warnings.length && !await a.confirmBox(checks.warnings.join(' • '))) return;
+        const payload = livePayload(o);
+        try { await api().archiveExam({ exam: a.exam, questions: o.qs, lang: o.lang, live: payload }); }
+        catch (error) { $('#lvErr', body).textContent = error.message; return; }
+        const r = await api().canli.start(payload);
         if (!r.ok) { $('#lvErr', body).textContent = t('liveErr', { e: r.error }); return; }
         if (EK.markUsed) EK.markUsed(o.qs.map((q) => q.id), a.examName(a.exam));
         show(r.data);
@@ -550,12 +561,12 @@
     const journal = history.slice().reverse().map(entry => {
       const q = questions.get(entry.questionId);
       const id = q ? (a.qNumber(q) || entry.questionId) : entry.questionId;
-      return '<li>' + esc(id + ' · ' + fmtD(entry.time) + ' · ' + entry.reason) + '</li>';
+      return '<li>' + esc(id + ' · ' + new Date(entry.time).toLocaleString() + ' · ' + (entry.choices === null ? t('sc_restore') : entry.choices.length ? entry.choices.map(i => a.letters()[i]).join(', ') : t('sc_cancel')) + ' · ' + entry.reason) + '</li>';
     }).join('');
     body.innerHTML = '<p class="help">' + esc(t('scHelp')) + '</p><div class="row">' +
       '<label>' + esc(t('question')) + ' <select class="in" id="scQ">' + options + '</select></label>' +
       '<label>' + esc(t('scAction')) + ' <select class="in" id="scMode">' +
-      ['accept', 'cancel', 'restore'].map(mode => '<option value="' + mode + '">' + esc(t('sc_' + mode)) + '</option>').join('') +
+      ['accept', 'cancel', 'restore', 'undo'].map(mode => '<option value="' + mode + '">' + esc(t('sc_' + mode)) + '</option>').join('') +
       '</select></label></div><div class="row" id="scChoices"></div>' +
       '<label>' + esc(t('scReason')) + ' <input class="in" id="scReason" maxlength="240" dir="auto"></label>' +
       '<p class="status" id="scStatus" role="status"></p><div id="scPreview"></div>' +
@@ -568,6 +579,10 @@
     const preview = $('#scPreview', body);
     let saving = false;
     function draft() {
+      if (mode.value === 'undo') {
+        const previous = Scores.undoChange(history, question.value);
+        return { ...previous, reason: t('sc_undo') + (reason.value.trim() ? ' · ' + reason.value.trim() : '') };
+      }
       const choices = mode.value === 'restore' ? null : mode.value === 'cancel' ? [] :
         [...choiceBox.querySelectorAll('input:checked')].map(input => Number(input.value));
       return { questionId: question.value, choices, reason: reason.value.trim() };
@@ -607,6 +622,7 @@
       choiceBox.innerHTML = letters.slice(0, count).map((letter, index) =>
         '<label class="chk"><input type="checkbox" value="' + index + '"' + (initial.includes(index) ? ' checked' : '') + '> ' +
         esc(letter + (q && pickL(q.options[index], lang) ? ' · ' + pickL(q.options[index], lang) : '')) + '</label>').join('');
+      mode.querySelector('[value="undo"]').disabled = !Scores.undoChange(history, id);
       mode.value = existing.has(id) && !initial.length ? 'cancel' : 'accept';
       renderPreview();
     }

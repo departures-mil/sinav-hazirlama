@@ -31,7 +31,19 @@
     return result;
   }
 
-  const api = { rulesFrom, acceptedChoices, score };
+  function undoChange(history, id) {
+    const active = [];
+    history.forEach((entry, index) => {
+      if (entry.questionId !== id) return;
+      if (entry.undoOf !== undefined) active.pop();
+      else active.push(index);
+    });
+    if (!active.length) return null;
+    const undoOf = active.pop();
+    return { questionId: id, undoOf, choices: history[active.at(-1)]?.choices ?? null };
+  }
+
+  const api = { undoChange, rulesFrom, acceptedChoices, score };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.ExamScores = api;
 })(globalThis);

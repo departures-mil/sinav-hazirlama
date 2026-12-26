@@ -2417,6 +2417,12 @@ function fileBase(variant, lang, sections) {
 }
 async function doOutput(variant, kind, lang, opts = {}) {
   const model = buildModel(variant, lang, opts);
+  const included = new Set(model.questions.map(q => q.id));
+  const questions = exam.questions.filter(q => included.has(q.id));
+  const checks = window.EK.checkQuestions(questions, lang, model.optionCount);
+  if (checks.errors.length && kind !== 'preview') return toast(checks.errors.join(' • '), 'warn');
+  if (checks.warnings.length && !await confirmBox(checks.warnings.join(' • '))) return;
+  const snapshot = kind !== 'preview' && variant === 'student' ? structuredClone({ exam, lang, model }) : null;
   // 1.11.2: aynı sınıfa verilmiş soru ve Part-66 ağırlık uyarısı (çıktıyı durdurmaz)
   if (variant !== 'key' && window.EK.outputCheck) window.EK.outputCheck(model);
   await window.EK.prepareModelImages(model);
@@ -2433,6 +2439,7 @@ async function doOutput(variant, kind, lang, opts = {}) {
         margins: model.margins, action: kind === 'preview' ? 'preview' : 'save', fileName: fname,
       });
     }
+    if (snapshot && r?.path) await api.archiveExam(snapshot);
     if (model.missingTranslations) toast(t('missingTranslations', { n: model.missingTranslations, lang: window.LANGS[lang] }), 'warn', [], 7000);
     if (model.onayDisi) toast(t('plOnayDisi', { n: model.onayDisi }), 'warn', [], 7000);
     // 1.10.4: öğrenciye giden çıktıda kullanılan sorular kaydedilir (tekrar kontrolü)

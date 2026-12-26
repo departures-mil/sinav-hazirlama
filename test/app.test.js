@@ -135,7 +135,7 @@ test('eşitleme kuralı: bulutta silme yok (arşiv), şablon arşivlenir, sınav
   assert.ok(/archive\(dir\)/.test(rm) && !/rmSync\(dir/.test(tplSrc), 'şablon silinmez, arşivlenir');
   const main = R('uygulama/main.js');
   assert.match(main, /exam:write[\s\S]{0,300}renameSync/, 'sınav dosyası atomik yazılır');
-  assert.match(main, /fc\.install\(mainWin, \{ channel: 'win-app' \}\)/);
+  assert.match(main, /fc\.install\(mainWin, \{ channel: 'win-app', show: !SMOKE \}\)/);
   assert.ok(!/patch:install|BOOT|boot\.js|contact:mail/.test(main.replace(/^\/\/.*$/mg, '')), 'eski yama kanalı ve FormSubmit IPC kaldırıldı');
   const app = R(REN + 'app.js');
   assert.ok(/keepLocal\('bulut-once'\)/.test(app), 'buluttan gelen sürüm açık sınavın yerine geçmeden önce yedek');
@@ -174,4 +174,15 @@ test('tüm arayüz ve ana süreç dosyaları sözdizimi olarak geçerli; index.h
   assert.ok(!/btnQuit|btnMin|btnFull|btnUpdate|id="uiLang"/.test(html), 'eski pencere/güncelleme/dil düğmeleri çekirdeğe taşındı');
   // Arapça yazı tipi gömülü
   assert.ok(fs.readdirSync(path.join(ROOT, REN, 'cekirdek/fonts')).some((f) => /noto-sans-arabic.*\.woff2$/.test(f)));
+});
+
+test('ardışık düzeltmeleri soru bazında geri alır', () => {
+  const { undoChange, rulesFrom } = require('../uygulama/renderer/puanlama');
+  const log = [{ questionId: 'A', choices: [1, 2] }, { questionId: 'B', choices: [] }, { questionId: 'A', choices: [] }];
+  log.push(undoChange(log, 'A'));
+  assert.deepEqual(rulesFrom(log).get('A'), [1, 2]);
+  log.push(undoChange(log, 'A'));
+  assert.equal(undoChange(log, 'A'), null);
+  assert.equal(rulesFrom(log).has('A'), false);
+  assert.deepEqual(rulesFrom(log).get('B'), []);
 });

@@ -25,6 +25,10 @@
   const safeName = (s) => String(s || 'sinav').replace(/[\\/:*?"<>|\n\r]/g, '').replace(/\s+/g, '-').slice(0, 50) || 'sinav';
 
   Object.assign(window.I18N, {
+    examArchive: ['Sınav arşivi', 'Exam archive', 'أرشيف الاختبارات'],
+    resumePlan: ['Kaydedilmiş planı sürdür', 'Resume saved plan', 'استئناف الخطة المحفوظة'],
+    invalidQuestion: ['Soru metni, doğru cevap veya seçenek eksik', 'Missing question, answer or choice', 'السؤال أو الإجابة أو الخيار مفقود'],
+    duplicateQuestion: ['Tekrarlanan soru', 'Duplicate question', 'سؤال مكرر'],
     wizTitle: ['Sınav hazırlama sihirbazı', 'Exam preparation wizard', 'معالج إعداد الاختبار'],
     wizClass: ['Sınıf adı', 'Class name', 'اسم الصف'],
     wizPlan: ['Konu planına geç', 'Choose topics', 'اختيار المواضيع'],
@@ -395,6 +399,12 @@
     const li = { tr: 0, en: 1, ar: 2 }[a.prefs.uiLang] || 0;
     const className = wizard?.className ?? sinifNow();
     let pool = null;
+    const savePlan = () => {
+      if (wizard && body.isConnected) ls.set('ek.wizard.' + a.exam.id, { className, plan });
+    };
+    body.addEventListener('input', savePlan);
+    body.addEventListener('change', savePlan);
+    body.addEventListener('click', savePlan);
     let poolRequest = 0;
     const loadPool = async () => {
       const request = ++poolRequest;
@@ -484,13 +494,21 @@
     const a = A();
     const body = document.createElement('div');
     body.innerHTML = '<label>' + esc(t('wizClass')) + ' <input class="in" id="wizClass" maxlength="40" dir="auto"></label>';
-    $('#wizClass', body).value = sinifNow();
+    const draftKey = 'ek.wizard.' + a.exam.id;
+    const saved = ls.get(draftKey, null);
+    if (saved) {
+      body.insertAdjacentHTML('beforeend', '<label><input id="resumePlan" type="checkbox" checked> ' + esc(t('resumePlan')) + '</label>');
+    }
+    $('#wizClass', body).value = saved?.className ?? sinifNow();
     a.modal({ title: t('wizTitle'), body, buttons: [
       { label: t('close'), onClick: close => close() },
       { label: t('wizPlan'), cls: 'primary', onClick: close => {
         const className = $('#wizClass', body).value.trim();
+        const resume = $('#resumePlan', body)?.checked;
         close();
         const wizard = { className, review(ex, short, oldUsed, plan) {
+          try { localStorage.setItem(draftKey, JSON.stringify({ className, plan, ex, short, oldUsed })); }
+          catch (error) { a.toast(t('error') + ' · ' + error.message, 'warn'); }
           const review = document.createElement('div');
           const missingKeys = ex.questions.filter(q => !a.isAnswered(q)).length;
           const missingTranslations = LK.map(lang => {
@@ -521,6 +539,7 @@
             opening = true;
             try {
               await a.openExamObject(ex, 'sihirbaz-oncesi');
+              localStorage.removeItem(draftKey);
               a.prefs.sinif = className;
               a.savePrefs();
               closeReview();
@@ -531,7 +550,8 @@
             }
           }
         } };
-        planModal(undefined, wizard);
+        if (resume && saved.ex) wizard.review(saved.ex, saved.short || [], saved.oldUsed || 0, saved.plan);
+        else planModal(resume ? saved.plan : undefined, wizard);
       } },
     ] });
   }
@@ -561,6 +581,23 @@
       table(text('ekZor'), count((q) => text(difficulties[q.zor] || 'ekZorNone')));
   }
 
+  function checkQuestions(questions, lang, count) {
+    const seen = new Map();
+    const errors = [], warnings = [];
+    questions.forEach((q, index) => {
+      const text = norm(pickL(q.text, lang));
+      const present = i => Boolean(pickL(q.options?.[i], lang).trim() || q.oimg?.[i]);
+      if ((!text && !q.img) || !Number.isInteger(q.correct) || q.correct < 0 ||
+          q.correct >= count || !present(q.correct) ||
+          Array.from({ length: count }, (_, i) => present(i)).filter(Boolean).length < 2) {
+        errors.push((index + 1) + ' · ' + t('invalidQuestion'));
+      }
+      if (text && seen.has(text)) warnings.push(seen.get(text) + ' / ' + (index + 1) + ' · ' + t('duplicateQuestion'));
+      else if (text) seen.set(text, index + 1);
+    });
+    return { errors, warnings };
+  }
+
   function kitModal(batch = false) {
     const a = A();
     const body = document.createElement('div');
@@ -579,6 +616,9 @@
     $('#kL', body).value = a.CL();
     const showDistribution = () => {
       const lang = $('#kL', body).value;
+      const checks = checkQuestions(qs, lang, exam.settings.optionCount);
+      $('#kGo', body).disabled = !qs.length || checks.errors.length > 0;
+      $('#kSt', body).textContent = [...checks.errors, ...checks.warnings].join(' • ');
       const letters = window.LETTERS[lang].slice(0, +$('#kN', body).value);
       $('#kDistribution', body).innerHTML = qs.length ? bookletDistribution(letters.map((letter) => ({ letter, clones: qs })), lang) : '';
     };
@@ -650,6 +690,8 @@
           if (output.canceled) { $('#kSt', body).textContent = ''; return; }
           $('#kSt', body).textContent = t('wizFolder', { path: output.path });
         }
+        await api().archiveExam({ exam, questions: qs, lang, forms,
+          books: books.map(({ letter, order, perm }) => ({ letter, order, perm })) });
         if (Object.keys(forms).length) {
           const data = await EK.sonucRead(exam.id);
           Object.assign(data.formlar, forms);
@@ -901,7 +943,8 @@
     check();
   }
 
-  Object.assign(EK, { markUsed, lastUse, usesOf, useCount, givenTo, isWorn, absorbUse, sinifNow, esikNow, poolFor, fp, onayModal, revModal, planModal, kitModal, glossaryModal, importModal, backupModal, applyGlossary, parseRows, konuFits });
+  Object.assign(EK, { checkQuestions, markUsed, lastUse, usesOf, useCount, givenTo, isWorn, absorbUse, sinifNow, esikNow, poolFor, fp, onayModal, revModal, planModal, kitModal, glossaryModal, importModal, backupModal, applyGlossary, parseRows, konuFits });
+  EK.addSide('btnExamArchive', () => t('examArchive'), () => api().openExamArchive());
   EK.addSide('btnExamWizard', () => t('wizTitle'), wizardModal);
   EK.addSide('btnPlOnay', () => t('plOnayBtn'), onayModal);
   EK.addSide('btnPlPlan', () => t('plPlanBtn'), () => planModal());

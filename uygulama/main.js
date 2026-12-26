@@ -41,7 +41,7 @@ function createWindow() {
     title: 'Sınav Hazırlama Sistemi',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [LIB_ARG],
+      additionalArguments: [LIB_ARG], backgroundThrottling: !SMOKE,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,          // preload ortak çekirdeğin fc-preload.js'ini require eder (contextIsolation açık)
@@ -49,7 +49,7 @@ function createWindow() {
     },
   }));
   Menu.setApplicationMenu(null);
-  fc.install(mainWin, { channel: 'win-app' });   // tam ekran açılış, Küçült/Orta/Tam ekran/Kapat, app.asar güncelleme, ana süreç hataları
+  fc.install(mainWin, { channel: 'win-app', show: !SMOKE });   // tam ekran açılış, Küçült/Orta/Tam ekran/Kapat, app.asar güncelleme, ana süreç hataları
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
@@ -73,7 +73,11 @@ function createWindow() {
 
 // Electron açılış testi (npm run test:electron): pencere yüklendi mi, çekirdek ve uygulama başladı mı?
 function smoke() {
-  const out = (o) => { process.stdout.write('SINAV_SMOKE ' + JSON.stringify(o) + '\n'); };
+  const out = (result) => {
+    const json = JSON.stringify(result);
+    if (process.env.SINAV_SMOKE_RESULT) fs.writeFileSync(process.env.SINAV_SMOKE_RESULT, json);
+    else process.stdout.write('SINAV_SMOKE ' + json + '\n');
+  };
   const consoleErrors = [];
   mainWin.webContents.on('console-message', (e, level, message) => { if (level >= 3) consoleErrors.push(String(message).slice(0, 300)); });
   const fail = setTimeout(() => { out({ ok: false, error: 'timeout' }); app.exit(2); }, 60000);
@@ -200,7 +204,7 @@ function smoke() {
                 if (value) return value;
                 await new Promise(resolve => setTimeout(resolve, 100));
               }
-              throw new Error('Sınav sihirbazı durumu zaman aşımına uğradı.');
+              throw new Error('Sınav sihirbazı: ' + read.toString() + ' | ' + document.querySelector('#modalRoot')?.innerText.slice(-800) + ' | ' + (window.__shErrors || []));
             };
             const button = key => Array.from(document.querySelectorAll('#modalRoot button')).find(b => b.textContent.trim() === window.t(key));
             const ex = a.newExam();
@@ -217,15 +221,26 @@ function smoke() {
               const el = document.querySelector('#ppGo');
               return el && !el.disabled && el;
             });
+            if (!EK.checkQuestions([{ ...q, correct: -1 }], 'tr', 4).errors.length) throw Error('Eksik anahtar kontrolü');
+            if (!EK.checkQuestions([q, q], 'tr', 4).warnings.length) throw Error('Tekrarlanan soru kontrolü');
             go.click();
+            await waitFor(() => button('wizExport'));
+            const selectedId = JSON.parse(localStorage.getItem('ek.wizard.' + a.exam.id)).ex.questions[0].id;
+            document.querySelectorAll('#modalRoot > *').forEach(el => el.remove());
+            document.querySelector('#btnExamWizard').click();
+            button('wizPlan').click();
             (await waitFor(() => button('wizExport'))).click();
             const exportButton = await waitFor(() => document.querySelector('#kGo'));
+            const language = document.querySelector('#kL');
+            language.value = 'tr';
+            language.dispatchEvent(new Event('change'));
+            if (exportButton.disabled) throw new Error(document.querySelector('#kSt').textContent);
             exportButton.click();
             await waitFor(() => !exportButton.disabled);
             const draft = a.exam;
             const data = await EK.sonucRead(draft.id);
             const forms = Object.entries(data.formlar);
-            if (forms.length !== 2 || draft.questions.length !== 1) throw Error('Kitapçık veya optik form eksik.');
+            if (forms.length !== 2 || draft.questions.length !== 1 || draft.questions[0].id !== selectedId) throw Error('Kitapçık veya optik form eksik.');
             const id = draft.questions[0].id;
             const original = data;
             data.okumalar = [{ id: 'smoke', t: Date.now(), formId: forms[0][0], answers: { [id]: 1 }, ad: 'Test', no: '1' }];
@@ -246,6 +261,9 @@ function smoke() {
             return { className: a.prefs.sinif, preview: preview.includes('0/1') && preview.includes('1/1'),
               forms: forms.length, points: result.studs.map(student => student.c), journal: saved.puanDuzeltmeleri.length };
           })()`);
+          const archives = fs.readdirSync(examArchiveDir());
+          const snapshot = JSON.parse(fs.readFileSync(path.join(examArchiveDir(), archives[0]), 'utf8'));
+          if (snapshot.books.length !== 2 || Object.keys(snapshot.forms).length !== 2 || snapshot.questions[0].correct !== 0) throw Error('Arşiv içeriği eksik');
           const folder = fs.readdirSync(smokeOutput)[0];
           r.examWorkflow.pdfs = folder ? fs.readdirSync(path.join(smokeOutput, folder)).filter(file => file.endsWith('.pdf')).length : 0;
         } finally {
@@ -367,6 +385,22 @@ ipcMain.handle('exam:write', (e, p, data) => {
   try { dizin().noteFile(p, data); } catch { /* yok */ }
   return true;
 });
+const examArchiveDir = () => path.join(app.getPath('userData'), 'sinav-arsivi');
+ipcMain.handle('archive:open', () => {
+  fs.mkdirSync(examArchiveDir(), { recursive: true });
+  return shell.openPath(examArchiveDir());
+});
+ipcMain.handle('archive:create', (_event, snapshot) => {
+  fs.mkdirSync(examArchiveDir(), { recursive: true });
+  const title = String(snapshot.exam.title?.[snapshot.lang] || 'Sinav').replace(/[^\p{L}\p{N} -]/gu, '').slice(0, 60);
+  const stamp = new Date().toISOString().replace(/:/g, '-');
+  const file = path.join(examArchiveDir(), stamp + '-' + title + '-' + require('crypto').randomUUID() + '.json');
+  const temporary = file + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify({ archivedAt: stamp, ...snapshot }, null, 2), { flag: 'wx' });
+  fs.chmodSync(temporary, 0o444);
+  fs.renameSync(temporary, file);
+  return true;
+});
 ipcMain.handle('autosave:read', () => {
   try { return JSON.parse(fs.readFileSync(autosavePath(), 'utf8')); } catch { return null; }
 });
@@ -425,6 +459,11 @@ ipcMain.handle('sonuc:correct', (_e, examId, expected, change) => {
   const history = data.puanDuzeltmeleri ?? [];
   if (history.length !== expected) throw new Error('SCORE_CORRECTION_CHANGED');
   const entry = { questionId, choices: choices === null ? null : [...new Set(choices)].sort(), reason: reason.trim().slice(0, 240), time: Date.now() };
+  if (change.undoOf !== undefined) {
+    const target = require('./renderer/puanlama').undoChange(history, questionId);
+    if (!target || target.undoOf !== change.undoOf || JSON.stringify(target.choices) !== JSON.stringify(entry.choices)) throw new Error('INVALID_UNDO');
+    entry.undoOf = target.undoOf;
+  }
   const next = [...history, entry];
   writeResults(examId, { ...data, puanDuzeltmeleri: next });
   return next;

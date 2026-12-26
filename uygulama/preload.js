@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('api', {
   saveDialog: inv('dlg:save'),
   readExam: inv('exam:read'),
   writeExam: inv('exam:write'),
+  openExamArchive: inv('archive:open'),
+  archiveExam: inv('archive:create'),
   readAutosave: inv('autosave:read'),
   writeAutosave: inv('autosave:write'),
   openPath: inv('shell:open'),
