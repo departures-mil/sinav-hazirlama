@@ -186,3 +186,11 @@ test('ardışık düzeltmeleri soru bazında geri alır', () => {
   assert.equal(rulesFrom(log).has('A'), false);
   assert.deepEqual(rulesFrom(log).get('B'), []);
 });
+
+test('yerel model bulgusu seçili sayfada birebir kanıt bulunursa gösterilir', () => {
+  const { groundedFinding } = require('../uygulama/src/lm-review');
+  const source = 'Bu örnek sayfada    iki doğru seçenek listeleniyor.';
+  const quote = 'iki doğru seçenek listeleniyor';
+  assert.deepEqual(groundedFinding({ quote, finding: 'İki doğru şık var' }, source), { quote, note: 'İki doğru şık var' });
+  assert.equal(groundedFinding({ quote: 'Sayfada geçmeyen alıntı', finding: 'Örnek' }, source), null);
+});

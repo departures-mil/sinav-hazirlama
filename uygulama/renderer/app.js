@@ -1823,17 +1823,23 @@ async function bankModal(kind, startTab = 'auto', preset = '') {
   const itemHtml = (it, i, pane, extra = {}) => {
     const lv = it.lvl ? `<span class="l${it.lvl}">${esc(t('bkL' + it.lvl))}</span>` : '';
     const tags = `<div class="tags">${lv}<span>${esc(bkTopicName(it.topic, kind))}</span>${it.sub ? `<span>${esc(t('sub_' + it.sub) === 'sub_' + it.sub ? it.sub : t('sub_' + it.sub))}</span>` : ''}${tagOf(it) ? `<span class="tagc">${esc(tagName(it.tag))}</span>` : ''}${it.src === 'mine' ? `<span class="mine">${esc(t('bkTmine'))}</span>` : ''}${extra.used ? `<span>${esc(t('bkUsed'))}</span>` : ''}${extra.inExam ? `<span>${esc(t('bkInExam'))}</span>` : ''}</div>`;
+    const history = isQ ? '<button class="btn mini" data-history="' + i + '">' + esc(t('bankHistory')) + '</button>' : '';
     let inner;
     if (isQ) {
-      inner = `<div class="s" dir="${mlDir(it.text)}">${esc(mlPick(it.text))}</div>` + it.options.map((o, k) => mlPick(o) ? `<div class="o${k === it.correct ? ' c' : ''}" dir="auto">${L(k)}) ${esc(mlPick(o))}${k === it.correct ? ' ✓' : ''}</div>` : '').join('');
+      const flags = [window.EK.givenTo(it, window.EK.sinifNow()) ? t('bankClassUsed') : '',
+        exam.questions.some(q => window.EK.similarQuestion(q, it, CL())) ? t('bankSimilar') : ''].filter(Boolean);
+      inner = (flags.length ? '<p class="status">' + esc(flags.join(' · ')) + '</p>' : '') + `<div class="s" dir="${mlDir(it.text)}">${esc(mlPick(it.text))}</div>` + it.options.map((o, k) => mlPick(o) ? `<div class="o${k === it.correct ? ' c' : ''}" dir="auto">${L(k)}) ${esc(mlPick(o))}${k === it.correct ? ' ✓' : ''}</div>` : '').join('');
     } else {
       inner = `<div class="s" dir="${mlDir(it.title)}">${esc(mlPick(it.title))}</div><div class="tx" dir="${mlDir(it.text)}">${esc(mlPick(it.text))}</div>` +
         it.questions.map((q, k) => `<div class="o" dir="auto"><b>${k + 1}.</b> ${esc(mlPick(q.text))}</div><div class="o c" dir="auto">✓ ${esc(mlPick(q.answer))}</div>`).join('');
     }
     const del = it.src === 'mine' && pane === 'arch' ? `<button class="del" data-del="${i}" title="${esc(t('bkDelMine'))}">🗑</button>` : '';
-    return `<div class="bkitem${extra.inExam ? ' dim' : ''}"><input type="checkbox" data-i="${i}"${checked[pane].has(it) ? ' checked' : ''}><div class="bd">${tags}${inner}</div>${del}</div>`;
+    return `<div class="bkitem${extra.inExam ? ' dim' : ''}"><input type="checkbox" data-i="${i}"${checked[pane].has(it) ? ' checked' : ''}><div class="bd">${tags}${inner}${history}</div>${del}</div>`;
   };
   const bindList = (box, pane) => {
+    box.querySelectorAll('[data-history]').forEach(button => {
+      button.onclick = () => window.EK.bankHistoryModal(lists[pane][+button.dataset.history]).catch(error => toast(error.message, 'err'));
+    });
     box.querySelectorAll('input[data-i]').forEach((c) => {
       c.onchange = () => { const it = lists[pane][+c.dataset.i]; if (c.checked) checked[pane].add(it); else checked[pane].delete(it); updAdd(); };
     });
@@ -2422,7 +2428,7 @@ async function doOutput(variant, kind, lang, opts = {}) {
   const checks = window.EK.checkQuestions(questions, lang, model.optionCount);
   if (checks.errors.length && kind !== 'preview') return toast(checks.errors.join(' • '), 'warn');
   if (checks.warnings.length && !await confirmBox(checks.warnings.join(' • '))) return;
-  const snapshot = kind !== 'preview' && variant === 'student' ? structuredClone({ exam, lang, model }) : null;
+  const snapshot = kind !== 'preview' && variant === 'student' ? structuredClone({ exam, lang, model, className: window.EK.sinifNow(), questions }) : null;
   // 1.11.2: aynı sınıfa verilmiş soru ve Part-66 ağırlık uyarısı (çıktıyı durdurmaz)
   if (variant !== 'key' && window.EK.outputCheck) window.EK.outputCheck(model);
   await window.EK.prepareModelImages(model);

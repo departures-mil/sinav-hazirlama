@@ -25,6 +25,21 @@
   const safeName = (s) => String(s || 'sinav').replace(/[\\/:*?"<>|\n\r]/g, '').replace(/\s+/g, '-').slice(0, 50) || 'sinav';
 
   Object.assign(window.I18N, {
+    sourceReview: ['Kaynaklı soru denetimi', 'Review against a source', 'مراجعة السؤال بالمصدر'],
+    reviewPaste: ['PDF sayfası veya kaynak alıntısı', 'PDF page or source excerpt', 'صفحة PDF أو مقتطف من المصدر'],
+    reviewRun: ['Denetle', 'Review', 'راجع'],
+    reviewNoEvidence: ['Bu sayfada doğrulanabilir bir bulgu yok', 'No verifiable finding on this page', 'لا توجد نتيجة قابلة للتحقق في هذه الصفحة'],
+    reviewOffline: ['Yerleşik çevrimdışı soru kontrolü', 'Built-in offline question checks', 'فحص الأسئلة المحلي المدمج'],
+    reviewApply: ['Bulguya göre inceleme işareti ekle', 'Flag question with this finding', 'أضف علامة مراجعة لهذه النتيجة'],
+    reviewPage: ['Sayfa', 'Page', 'صفحة'],
+    reviewSourceName: ['Kaynak adı', 'Source name', 'اسم المصدر'],
+    reviewQuestion: ['Soru seçin', 'Select a question', 'اختر سؤالاً'],
+    qualityReturn: ['Kitapçık kontrolüne dön', 'Return to booklet checks', 'العودة إلى مراجعة الكتيبات'],
+    archiveStudentImpact: ['Puanı değişen öğrenciler', 'Students with changed scores', 'الطلاب الذين تغيّرت درجاتهم'],
+    archiveNone: ['Sınav bulunamadı', 'No exams found', 'لم يتم العثور على اختبارات'],
+    bankHistory: ['Kullanım geçmişi', 'Usage history', 'سجل الاستخدام'],
+    bankSimilar: ['Açık sınavda benzer soru var', 'Similar question in the open exam', 'يوجد سؤال مشابه في الاختبار المفتوح'],
+    bankClassUsed: ['Bu sınıfta kullanıldı', 'Used in this class', 'استُخدم في هذا الصف'],
     examArchive: ['Sınav arşivi', 'Exam archive', 'أرشيف الاختبارات'],
     resumePlan: ['Kaydedilmiş planı sürdür', 'Resume saved plan', 'استئناف الخطة المحفوظة'],
     invalidQuestion: ['Soru metni, doğru cevap veya seçenek eksik', 'Missing question, answer or choice', 'السؤال أو الإجابة أو الخيار مفقود'],
@@ -528,13 +543,24 @@
             ...(ex.questions.length > 100 ? [t('omrMax')] : []),
           ];
           review.innerHTML = '<ul>' + notices.map(text => '<li dir="auto">' + esc(text) + '</li>').join('') + '</ul>';
+          const finalChecks = document.createElement('ul');
+          for (const issue of checkQuestions(ex.questions, a.CL(), ex.settings.optionCount).issues) {
+            const entry = document.createElement('li');
+            const button = document.createElement('button');
+            button.className = 'btn mini';
+            button.textContent = issue.label;
+            button.onclick = () => open(modal.close, false, issue.id);
+            entry.append(button);
+            finalChecks.append(entry);
+          }
+          review.append(finalChecks);
           let opening = false;
-          a.modal({ title: t('wizReview'), body: review, buttons: [
+          const modal = a.modal({ title: t('wizReview'), body: review, buttons: [
             { label: t('wizBack'), onClick: closeReview => { if (!opening) { closeReview(); planModal(plan, wizard); } } },
             { label: t('wizDraft'), onClick: closeReview => open(closeReview, false) },
             { label: t('wizExport'), cls: 'primary', onClick: closeReview => open(closeReview, true) },
           ] });
-          async function open(closeReview, exportPackage) {
+          async function open(closeReview, exportPackage, questionId) {
             if (opening) return;
             opening = true;
             try {
@@ -544,6 +570,14 @@
               a.savePrefs();
               closeReview();
               if (exportPackage) kitModal(true);
+              if (questionId) {
+                a.setTab('test');
+                a.scrollToQ(questionId, true);
+                const alert = a.toast(t('qualityReturn'), 'warn', [{ label: t('qualityReturn'), onClick: () => {
+                  alert.remove();
+                  if (a.exam.id === ex.id) kitModal(true);
+                } }], 0);
+              }
             } catch (error) {
               opening = false;
               a.toast(t('error') + ': ' + error.message, 'err');
@@ -581,9 +615,46 @@
       table(text('ekZor'), count((q) => text(difficulties[q.zor] || 'ekZorNone')));
   }
 
+  function similarQuestion(a, b, lang) {
+    const words = q => new Set(pickL(q.text, lang).normalize('NFKC').toLocaleLowerCase(lang).match(/[\p{L}\p{N}]+/gu) || []);
+    const left = words(a), right = words(b);
+    if (!left.size || !right.size) return false;
+    const shared = [...left].filter(word => right.has(word)).length;
+    return shared === left.size && shared === right.size || (shared >= 4 && shared / (left.size + right.size - shared) >= 0.72);
+  }
+
+  async function bankHistoryModal(q) {
+    const a = A();
+    const uses = usesOf(q).slice().reverse();
+    const body = document.createElement('div');
+    body.innerHTML = '<ul>' + uses.map(([date, exam, group]) => '<li dir="auto">' + esc([fmtD(date), exam, group].filter(Boolean).join(' · ')) + '</li>').join('') + '</ul>';
+    const membership = new Map(a.exam.questions.filter(item => fp(item) && fp(item) === fp(q)).map(item => [item.id, item.correct]));
+    const collected = await EK.collect(a.exam);
+    const rules = window.ExamScores.rulesFrom(collected.history);
+    const distribution = Array(a.S().optionCount).fill(0);
+    let answered = 0, correct = 0;
+    for (const source of collected.srcs) {
+      for (const row of source.rows) {
+        for (const id of row.qids) {
+          if (!membership.has(id)) continue;
+          const accepted = window.ExamScores.acceptedChoices(membership, row.key, rules, id);
+          if (!accepted.length) continue;
+          answered++;
+          const selected = row.answers[id];
+          if (selected >= 0 && selected < distribution.length) distribution[selected]++;
+          if (accepted.includes(selected)) correct++;
+        }
+      }
+    }
+    const stats = document.createElement('p');
+    stats.textContent = answered ? t('anP') + ' ' + correct + '/' + answered + ' · ' + distribution.map((n, i) => a.letters()[i] + ' ' + n).join(' · ') : '—';
+    body.append(stats);
+    a.modal({ title: t('bankHistory'), body });
+  }
+
   function checkQuestions(questions, lang, count) {
     const seen = new Map();
-    const errors = [], warnings = [];
+    const errors = [], warnings = [], issues = [];
     questions.forEach((q, index) => {
       const text = norm(pickL(q.text, lang));
       const present = i => Boolean(pickL(q.options?.[i], lang).trim() || q.oimg?.[i]);
@@ -591,17 +662,22 @@
           q.correct >= count || !present(q.correct) ||
           Array.from({ length: count }, (_, i) => present(i)).filter(Boolean).length < 2) {
         errors.push((index + 1) + ' · ' + t('invalidQuestion'));
+        issues.push({ id: q.id, label: errors.at(-1) });
       }
-      if (text && seen.has(text)) warnings.push(seen.get(text) + ' / ' + (index + 1) + ' · ' + t('duplicateQuestion'));
+      if (text && seen.has(text)) {
+        warnings.push(seen.get(text) + ' / ' + (index + 1) + ' · ' + t('duplicateQuestion'));
+        issues.push({ id: q.id, label: warnings.at(-1) });
+      }
       else if (text) seen.set(text, index + 1);
     });
-    return { errors, warnings };
+    return { errors, warnings, issues };
   }
 
-  function kitModal(batch = false) {
+  function kitModal(batch = false, previous = {}) {
     const a = A();
     const body = document.createElement('div');
     const p = { n: 2, shQ: true, shO: true, aKeep: true, omr: true, ...(a.prefs.kit || {}) };
+    Object.assign(p, previous.options);
     const qs = EK.examQsFor ? EK.examQsFor({}) : a.liveQs();
     const exam = a.exam;
     const files = [];
@@ -612,20 +688,40 @@
       <div class="row"><label class="chk"><input type="checkbox" id="kQ"${p.shQ ? ' checked' : ''}> ${esc(t('plKitShQ'))}</label><label class="chk"><input type="checkbox" id="kO"${p.shO ? ' checked' : ''}> ${esc(t('plKitShO'))}</label>
         <label class="chk"><input type="checkbox" id="kA"${p.aKeep ? ' checked' : ''}> ${esc(t('plKitAKeep'))}</label><label class="chk"><input type="checkbox" id="kM"${p.omr ? ' checked' : ''}> ${esc(t('plKitOmr'))}</label></div>
       <div class="row"><b>${esc(t('plTotal', { n: qs.length }))}</b>${qs.some((q) => !a.isAnswered(q)) ? `<span class="status">⚠ ${esc(t('answersMissingWarn', { n: qs.filter((q) => !a.isAnswered(q)).length }))}</span>` : ''}</div>
-      <div id="kDistribution"></div><div class="row"><button class="btn primary" id="kGo"${qs.length ? '' : ' disabled'}>${esc(t('plKitGo'))}</button><span id="kSt" class="muted"></span></div>`;
-    $('#kL', body).value = a.CL();
+      <div id="kDistribution"></div><ul id="kChecks"></ul><div class="row"><button class="btn primary" id="kGo"${qs.length ? '' : ' disabled'}>${esc(t('plKitGo'))}</button><span id="kSt" class="muted"></span></div>`;
+    $('#kL', body).value = previous.lang || a.CL();
+    $('#kK', body).value = previous.kind || 'pdf';
+    const options = () => ({ n: +$('#kN', body).value, shQ: $('#kQ', body).checked, shO: $('#kO', body).checked, aKeep: $('#kA', body).checked, omr: $('#kM', body).checked });
     const showDistribution = () => {
       const lang = $('#kL', body).value;
       const checks = checkQuestions(qs, lang, exam.settings.optionCount);
       $('#kGo', body).disabled = !qs.length || checks.errors.length > 0;
-      $('#kSt', body).textContent = [...checks.errors, ...checks.warnings].join(' • ');
+      const issueList = $('#kChecks', body);
+      issueList.replaceChildren(...checks.issues.map(issue => {
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.className = 'btn mini';
+        button.textContent = issue.label;
+        button.onclick = () => {
+          const state = { options: options(), lang, kind: $('#kK', body).value };
+          modal.close();
+          a.setTab('test');
+          a.scrollToQ(issue.id, true);
+          const alert = a.toast(t('qualityReturn'), 'warn', [{ label: t('qualityReturn'), onClick: () => {
+            alert.remove();
+            if (a.exam.id === exam.id) kitModal(batch, state);
+          } }], 0);
+        };
+        li.append(button);
+        return li;
+      }));
       const letters = window.LETTERS[lang].slice(0, +$('#kN', body).value);
       $('#kDistribution', body).innerHTML = qs.length ? bookletDistribution(letters.map((letter) => ({ letter, clones: qs })), lang) : '';
     };
     $('#kN', body).onchange = $('#kL', body).onchange = showDistribution;
     showDistribution();
     $('#kGo', body).onclick = async () => {
-      const o = { n: +$('#kN', body).value, shQ: $('#kQ', body).checked, shO: $('#kO', body).checked, aKeep: $('#kA', body).checked, omr: $('#kM', body).checked };
+      const o = options();
       a.prefs.kit = o; a.savePrefs();
       const lang = $('#kL', body).value, kind = $('#kK', body).value;
       const nOpt = a.S().optionCount;
@@ -678,7 +774,7 @@
           books.forEach((bk, bi) => {
             const formId = 'K' + (bi + 1) + baseId.slice(-5);
             const n = Math.min(100, qs.length);
-            forms[formId] = { t: Date.now() + bi, qids: bk.order.slice(0, n).map((qi) => qs[qi].id), perm: bk.perm.slice(0, n), key: Object.fromEntries(qs.map(q => [q.id, a.isAnswered(q) ? q.correct : -1])), nOpt, kitapcik: bk.letter, lang };
+            forms[formId] = { t: Date.now() + bi, qids: bk.order.slice(0, n).map((qi) => qs[qi].id), perm: bk.perm.slice(0, n), key: Object.fromEntries(qs.map(q => [q.id, a.isAnswered(q) ? q.correct : -1])), nOpt, kitapcik: bk.letter, lang, marked: true };
             const h = EK.formHtml({ lang, formId, n, title: `${title0} — ${T('plKitapcik')} ${bk.letter}`, school: pickL(exam.school, lang), copies: 1 });
             if (!head) head = h.split('<body>')[0];
             parts.push(h.split('<body>')[1].split('</body>')[0]);
@@ -690,7 +786,7 @@
           if (output.canceled) { $('#kSt', body).textContent = ''; return; }
           $('#kSt', body).textContent = t('wizFolder', { path: output.path });
         }
-        await api().archiveExam({ exam, questions: qs, lang, forms,
+        await api().archiveExam({ className: sinifNow(), exam, questions: qs, lang, forms,
           books: books.map(({ letter, order, perm }) => ({ letter, order, perm })) });
         if (Object.keys(forms).length) {
           const data = await EK.sonucRead(exam.id);
@@ -703,7 +799,7 @@
       } catch (e) { a.toast(t('error') + ': ' + e.message, 'err', [], 9000); }
       finally { $('#kGo', body).disabled = false; }
     };
-    a.modal({ title: t('plKitTitle'), body, wide: true, buttons: [{ label: t('close'), onClick: (c) => c() }] });
+    const modal = a.modal({ title: t('plKitTitle'), body, wide: true, buttons: [{ label: t('close'), onClick: (c) => c() }] });
   }
 
   /* ---------------- kullanıcı terim sözlüğü ---------------- */
@@ -943,8 +1039,143 @@
     check();
   }
 
-  Object.assign(EK, { checkQuestions, markUsed, lastUse, usesOf, useCount, givenTo, isWorn, absorbUse, sinifNow, esikNow, poolFor, fp, onayModal, revModal, planModal, kitModal, glossaryModal, importModal, backupModal, applyGlossary, parseRows, konuFits });
-  EK.addSide('btnExamArchive', () => t('examArchive'), () => api().openExamArchive());
+  Object.assign(EK, { similarQuestion, bankHistoryModal, checkQuestions, markUsed, lastUse, usesOf, useCount, givenTo, isWorn, absorbUse, sinifNow, esikNow, poolFor, fp, onayModal, revModal, planModal, kitModal, glossaryModal, importModal, backupModal, applyGlossary, parseRows, konuFits });
+  function sourceReviewModal() {
+    const a = A();
+    if (!a.exam.questions.length) { a.toast(t('nothingToOutput'), 'warn'); return; }
+    const exam = a.exam;
+    const body = document.createElement('div');
+    body.innerHTML = `<div class="row"><label>${esc(t('reviewQuestion'))} <select class="in" data-question>${exam.questions.map((q, i) =>
+      `<option value="${i}">${i + 1} · ${esc(pickL(q.text, a.CL()).slice(0, 100))}</option>`).join('')}</select></label></div>
+      <div class="row"><label>PDF <input type="file" accept="application/pdf,.pdf" data-pdf></label>
+      <label>${esc(t('reviewPage'))} <input class="in" data-page type="number" min="1" value="1"></label>
+      <label>${esc(t('reviewSourceName'))} <input class="in" data-name maxlength="160"></label></div>
+      <label>${esc(t('reviewPaste'))}<textarea class="in" data-source rows="5" maxlength="14000" style="width:100%" dir="auto"></textarea></label>
+      <div class="row"><button class="btn primary" data-review>${esc(t('reviewRun'))}</button>
+      <button class="btn" data-apply hidden>${esc(t('reviewApply'))}</button></div><div data-result role="status" dir="auto"></div>`;
+    const el = key => body.querySelector('[data-' + key + ']');
+    const result = el('result'), apply = el('apply');
+    let documentPromise, finding;
+    const invalidate = () => { apply.hidden = true; finding = null; };
+    for (const key of ['question', 'page', 'name', 'source']) el(key).oninput = invalidate;
+    el('pdf').onchange = () => {
+      documentPromise = null;
+      el('name').value = el('pdf').files[0]?.name || '';
+      invalidate();
+    };
+    el('review').onclick = async () => {
+      invalidate();
+      const q = exam.questions[+el('question').value];
+      const signature = JSON.stringify([q.text, q.options, q.correct]);
+      const page = +el('page').value;
+      const name = el('name').value.trim();
+      const file = el('pdf').files[0];
+      const fields = [...body.querySelectorAll('input,select,textarea,[data-review]')];
+      fields.forEach(field => { field.disabled = true; });
+      result.textContent = t('reviewRun') + '…';
+      try {
+        let source = el('source').value.trim();
+        if (file) {
+          if (!Number.isInteger(page) || page <= 0) throw Error(t('reviewPage'));
+          documentPromise ||= (async () => {
+            const pdfjs = await a.getPdfjs();
+            return pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+          })();
+          const doc = await documentPromise;
+          const original = await doc.getPage(page);
+          source = (await original.getTextContent()).items.map(item => item.str || '').join(' ').slice(0, 14000);
+        }
+        if (!source) throw Error(t('reviewPaste'));
+        const answer = await api().reviewExamSource({ question: JSON.stringify({ text: q.text, options: q.options, correct: q.correct }), source, lang: a.prefs.uiLang });
+        const citation = [name || t('reviewPaste'), t('reviewPage') + ' ' + page].join(' · ');
+        if (!answer.note) {
+          const notices = checkQuestions([q], a.CL(), exam.settings.optionCount).errors;
+          result.textContent = [answer.model ? answer.service + ' · ' + answer.model : t('reviewOffline'),
+            t('reviewNoEvidence'), ...notices].join(' · ');
+          return;
+        }
+        result.textContent = [answer.service + ' · ' + answer.model, citation, answer.note, '“' + answer.quote + '”'].join(' · ');
+        finding = { q, signature, note: [citation, answer.note, answer.quote].join(' · ') };
+        apply.hidden = false;
+      } catch (error) {
+        documentPromise = null;
+        result.textContent = error.message;
+      } finally { fields.forEach(field => { field.disabled = false; }); }
+    };
+    apply.onclick = async () => {
+      if (!finding || a.exam !== exam || !exam.questions.includes(finding.q) ||
+          JSON.stringify([finding.q.text, finding.q.options, finding.q.correct]) !== finding.signature) return;
+      a.snap();
+      finding.q.inceleme = { n: 'elle', t: Date.now(), not: finding.note.slice(0, 200) };
+      a.changed();
+      a.rerenderCard(finding.q);
+      invalidate();
+    };
+    a.modal({ title: t('sourceReview'), body, wide: true, buttons: [{ label: t('close'), onClick: close => close() }] });
+  }
+
+  async function archiveModal() {
+    const a = A();
+    const body = document.createElement('div');
+    body.innerHTML = '<div class="row"><input class="in" type="search" aria-label="' + esc(t('bkSearch')) + '"><input class="in" type="date" aria-label="' + esc(t('omrForm')) + '"></div><div class="bklist"></div>';
+    const [search, date] = body.querySelectorAll('input');
+    const list = $('.bklist', body);
+    const entries = await api().listExamArchive();
+    function render() {
+      const term = norm(search.value);
+      list.replaceChildren();
+      for (const entry of entries.filter(x => norm(x.title + ' ' + x.className).includes(term) && (!date.value || x.date.startsWith(date.value)))) {
+        const button = document.createElement('button');
+        button.className = 'btn';
+        button.textContent = [entry.date.slice(0, 10), entry.title, entry.className].filter(Boolean).join(' · ');
+        button.onclick = async () => {
+          try {
+            const snapshot = await api().readExamArchive(entry.id);
+            const questions = snapshot.questions || snapshot.exam.questions;
+            const key = new Map(questions.map(q => [q.id, q.correct]));
+            const language = snapshot.lang || a.CL();
+            const letters = window.LETTERS[language];
+            const details = document.createElement('div');
+            const sources = snapshot.books || [{ letter: '', order: questions.map((_, i) => i) }];
+            details.innerHTML = sources.map(book => '<details open><summary>' + esc((book.letter ? t('plKitapcik') + ' ' + book.letter : '') + ' · ' + t('plKitKeyTitle')) + '</summary><ol>' +
+              book.order.map((index, pos) => {
+                const q = questions[index];
+                const displayed = book.perm?.[pos]?.indexOf(q.correct) ?? q.correct;
+                const order = book.perm?.[pos] || q.options.map((_, i) => i);
+                return '<li dir="auto">' + esc(pickL(q.text, language) + ' · ' + (letters[displayed] || '—')) +
+                  '<ul>' + order.map((index, i) => {
+                    const text = pickL(q.options[index], language);
+                    return text ? '<li>' + esc(letters[i] + ' · ' + text) + '</li>' : '';
+                  }).join('') + '</ul></li>';
+              }).join('') + '</ol></details>').join('');
+            const { srcs, history } = await EK.collect(snapshot.exam);
+            const scores = window.ExamScores;
+            const rules = scores.rulesFrom(history);
+            const changed = srcs.flatMap(source => source.rows).filter(row =>
+              (!snapshot.forms || !Object.keys(snapshot.forms).length || Object.hasOwn(snapshot.forms, row.formId)) &&
+              (!snapshot.liveSessionId || row.liveSessionId === snapshot.liveSessionId)).filter(row => row.qids.some(id => rules.has(id) && key.has(id))).map(row => {
+              const old = id => scores.acceptedChoices(key, row.key, new Map(), id);
+              const current = id => key.has(id) ? scores.acceptedChoices(key, row.key, rules, id) : old(id);
+              return [row, scores.score(row.qids, row.answers, old), scores.score(row.qids, row.answers, current)];
+            }).filter(([, before, after]) => before.c !== after.c || before.n !== after.n);
+            details.insertAdjacentHTML('beforeend', '<h4>' + esc(t('archiveStudentImpact')) + '</h4><ul>' + changed.map(([row, before, after]) =>
+              '<li dir="auto">' + esc([row.no, row.ad, before.c + '/' + before.n + ' → ' + after.c + '/' + after.n].join(' · ')) + '</li>').join('') + '</ul>');
+            a.modal({ title: entry.title, body: details, wide: true });
+          } catch (error) { a.toast(error.message, 'err'); }
+        };
+        list.append(button);
+      }
+      if (!list.childElementCount) list.textContent = t('archiveNone');
+    }
+    search.oninput = date.onchange = render;
+    render();
+    a.modal({ title: t('examArchive'), body, wide: true, buttons: [
+      { label: t('close'), onClick: close => close() }
+    ] });
+  }
+
+  EK.addSide('btnSourceReview', () => t('sourceReview'), sourceReviewModal);
+  EK.addSide('btnExamArchive', () => t('examArchive'), archiveModal);
   EK.addSide('btnExamWizard', () => t('wizTitle'), wizardModal);
   EK.addSide('btnPlOnay', () => t('plOnayBtn'), onayModal);
   EK.addSide('btnPlPlan', () => t('plPlanBtn'), () => planModal());
