@@ -15,6 +15,16 @@
   const fidCenter = (i) => [L.fid.pos[i][0] + L.fid.size / 2, L.fid.pos[i][1] + L.fid.size / 2];
   // q (0 tabanlı) sorusunun k şıkkının merkezi (mm)
   function ansXY(q, k) { const b = Math.floor(q / L.ans.rows), r = q % L.ans.rows; return [L.ans.x[b] + k * L.ans.dx, L.ans.y + r * L.ans.dy]; }
+  const formMarkXY = index => [96 + index * 3.8, 48];
+  function formMark(id) {
+    let code = 2166136261;
+    for (const char of id) code = Math.imul(code ^ char.charCodeAt(0), 16777619);
+    return 0xb00000 | (code & 0xfffff);
+  }
+  function uncertain(fills, answer) {
+    const [first, second] = fills.slice().sort((a, b) => b - a);
+    return answer === -2 || (first >= 0.26 && first < 0.48) || (second >= 0.25 && second >= first * 0.6);
+  }
   function noXY(c, d) { return [L.no.x + c * L.no.dx, L.no.y + d * L.no.dy]; }
 
   /* ---------- homografi (4 nokta) ---------- */
@@ -147,7 +157,13 @@
       no += k >= 0 ? String(k) : k === -2 ? '*' : ' ';
     }
     no = no.replace(/^ +| +$/g, '');
-    return { ok: true, answers, no, fills, noFills, corners: fids.map((c) => [c.cx, c.cy]), map: H };
+    let mark = 0;
+    for (let i = 0; i < 24; i++) {
+      const [x, y] = H(...formMarkXY(i));
+      const [edgeX, edgeY] = H(formMarkXY(i)[0] + 0.75, formMarkXY(i)[1]);
+      mark = (mark << 1) | Number(fillRatio(b, w, h, x, y, Math.hypot(edgeX - x, edgeY - y)) >= 0.65);
+    }
+    return { ok: true, answers, no, mark: mark >>> 20 === 0xb ? mark : null, fills, noFills, corners: fids.map((c) => [c.cx, c.cy]), map: H };
   }
   // RGBA (canvas ImageData) → gri, en çok maxDim piksele küçültülmüş
   function toGray(data, w, h, maxDim = 1700) {
@@ -163,7 +179,7 @@
     }
     return { gray: g, w: W, h: Hh };
   }
-  const api = { L, ansXY, noXY, fidCenter, homography, binarize, components, findFiducials, read, toGray };
+  const api = { L, ansXY, noXY, formMark, formMarkXY, uncertain, fidCenter, homography, binarize, components, findFiducials, read, toGray };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.OMR = api;
 })(typeof window !== 'undefined' ? window : null);

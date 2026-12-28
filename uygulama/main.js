@@ -237,6 +237,17 @@ function smoke() {
             if (exportButton.disabled) throw new Error(document.querySelector('#kSt').textContent);
             exportButton.click();
             await waitFor(() => !exportButton.disabled);
+            const list = await window.api.listExamArchive();
+            if (list.length !== 1 || list[0].className !== 'A1') throw Error('Sınav arşivinde sınıf bilgisi eksik');
+            const savedExam = await window.api.readExamArchive(list[0].id);
+            if (savedExam.books.length !== 2 || !Object.values(savedExam.forms).every(f => f.marked)) throw Error('Kitapçık arşivi eksik');
+            await window.api.readExamArchive('../not-an-archive.json').then(() => { throw Error('Invalid archive read'); }, () => {});
+            document.querySelectorAll('#modalRoot > *').forEach(el => el.remove());
+            document.querySelector('#btnExamArchive').click();
+            await waitFor(() => [...document.querySelectorAll('#modalRoot button')].find(b => b.textContent.includes('A1')));
+            document.querySelectorAll('#modalRoot > *').forEach(el => el.remove());
+            document.querySelector('#btnSourceReview').click();
+            await waitFor(() => document.querySelector('#modalRoot [data-source]'));
             const draft = a.exam;
             const data = await EK.sonucRead(draft.id);
             const forms = Object.entries(data.formlar);
@@ -390,6 +401,22 @@ ipcMain.handle('archive:open', () => {
   fs.mkdirSync(examArchiveDir(), { recursive: true });
   return shell.openPath(examArchiveDir());
 });
+function readExamSnapshot(id) {
+  if (typeof id !== 'string' || !/^\d{4}-[\p{L}\p{N}T .-]+\.json$/u.test(id) || id.includes('..')) throw Error('INVALID_ARCHIVE_ID');
+  return JSON.parse(fs.readFileSync(path.join(examArchiveDir(), id), 'utf8'));
+}
+ipcMain.handle('archive:readSnapshot', (_event, id) => readExamSnapshot(id));
+ipcMain.handle('archive:listSnapshots', () => {
+  if (!fs.existsSync(examArchiveDir())) return [];
+  return fs.readdirSync(examArchiveDir()).filter(id => id.endsWith('.json')).sort().reverse().flatMap(id => {
+    try {
+      const data = readExamSnapshot(id);
+      const title = data.exam.title || {};
+      return [{ id, date: data.archivedAt || id, title: title[data.lang] || title.tr || title.en || title.ar || id, className: data.className || '' }];
+    } catch { return []; }
+  });
+});
+ipcMain.handle('exam:reviewSource', (_event, input) => require('./src/lm-review').review(input));
 ipcMain.handle('archive:create', (_event, snapshot) => {
   fs.mkdirSync(examArchiveDir(), { recursive: true });
   const title = String(snapshot.exam.title?.[snapshot.lang] || 'Sinav').replace(/[^\p{L}\p{N} -]/gu, '').slice(0, 60);

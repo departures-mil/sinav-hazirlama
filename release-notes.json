@@ -1,1 +1,5 @@
-{"tr":"Kitapçık çıkışı öncesinde hataları kontrol edin, sınav arşivini açın, kayıtlı sihirbaz planına dönün ve puan düzeltmelerini geri alın.","en":"Check booklets before export, open archived exams, resume a wizard plan and undo score corrections.","ar":"راجع الكتيبات قبل التصدير وافتح أرشيف الاختبارات واستأنف الخطة وتراجع عن تصحيح الدرجات."}
+{
+  "tr": "Tıklanabilir sınav kontrolü, şüpheli optik kayıtlar, uygulama içi sınav arşivi, soru kullanım geçmişi ve LM Studio ile kaynaklı soru denetimi.",
+  "en": "Clickable exam checks, an optical scan review queue, in-app exam archive, question usage history, and source-based review with LM Studio.",
+  "ar": "فحص تفاعلي للاختبار، ومراجعة المسح الضوئي، وأرشيف داخل التطبيق، وسجل استخدام الأسئلة، ومراجعة الأسئلة بالمصدر عبر LM Studio."
+}

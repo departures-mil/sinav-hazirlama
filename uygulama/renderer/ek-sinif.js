@@ -14,6 +14,14 @@
 
   Object.assign(window.I18N, {
     sc_undo: ['Önceki düzeltmeyi geri al', 'Undo previous correction', 'تراجع عن التصحيح السابق'],
+    omrReviewQueue: ['İnceleme bekleyenler', 'Pending review', 'بانتظار المراجعة'],
+    omrWeak: ['Silik veya çift işaret', 'Faint or multiple marks', 'علامات باهتة أو متعددة'],
+    omrRepeat: ['Tekrar tarama', 'Repeat scan', 'مسح مكرر'],
+    omrMismatch: ['Form kodu seçilen kitapçıkla uyuşmuyor', 'Form code does not match the selected booklet', 'رمز النموذج لا يطابق الكتيب المحدد'],
+    omrUnverified: ['Form kodunu görüntüden doğrulayın', 'Verify the form code on the image', 'تحقق من رمز النموذج على الصورة'],
+    omrCheckNo: ['Öğrenci numarasını doğrulayın', 'Verify the student number', 'تحقق من رقم الطالب'],
+    omrApprove: ['Doğrula ve kaydet', 'Verify and save', 'تحقق واحفظ'],
+    omrDetected: ['Okunan işaret', 'Detected mark', 'العلامة المقروءة'],
     scTitle: ['Puan düzeltme', 'Score correction', 'تصحيح الدرجات'],
     scHelp: ['Asıl soru sırasındaki şıkları kullanın. Düzeltme bu sınavın optik formlarına ve canlı oturumlarına uygulanır. Öğrenci cevapları saklanır.', 'Use the choices in the original question order. The correction applies to this exam’s answer sheets and live sessions. Student answers are preserved.', 'استخدم الخيارات حسب ترتيب السؤال الأصلي. يسري التصحيح على أوراق هذا الاختبار وجلساته المباشرة، وتُحفظ إجابات الطلاب.'],
     scAction: ['İşlem', 'Action', 'الإجراء'],
@@ -138,6 +146,12 @@
     L.fid.pos.forEach(([x, y]) => el.push(`<div class="f" style="left:${mm(x)};top:${mm(y)}"></div>`));
     el.push(`<div class="hd" style="top:${mm(12)}">${o.school ? `<div class="sc">${esc(o.school)}</div>` : ''}<div class="ti">${esc(o.title || '')}</div><div class="st">${esc(T('omrSheetTitle'))}</div></div>`);
     el.push(`<div class="code" style="top:${mm(40)}">${esc(T('omrForm'))}: ${esc(o.formId)} · ${o.n} ${esc(T('lbl_question'))}</div>`);
+    const mark = O.formMark(o.formId);
+    for (let i = 0; i < 24; i++) {
+      if (!(mark & (1 << (23 - i)))) continue;
+      const [x, y] = O.formMarkXY(i);
+      el.push(`<div aria-hidden="true" style="left:${mm(x - 1.15)};top:${mm(y - 1.15)};width:2.3mm;height:2.3mm;background:#000"></div>`);
+    }
     // numara ızgarası
     el.push(`<div class="lbl" style="left:${mm(L.no.x - 4)};top:${mm(L.no.y - 17)};width:${mm(L.no.dx * L.no.cols)}">${esc(T('omrSheetNo'))}</div>`);
     for (let c = 0; c < L.no.cols; c++) {
@@ -208,8 +222,8 @@
       if (checks.warnings.length && !await a.confirmBox(checks.warnings.join(' • '))) return;
       const d = await sonucRead(a.exam.id);
       const formId = 'F' + Date.now().toString(36).slice(-5).toUpperCase();
-      d.formlar[formId] = { t: Date.now(), qids: qs.map((q) => q.id), key: Object.fromEntries(qs.map(q => [q.id, a.isAnswered(q) ? q.correct : -1])), nOpt: a.S().optionCount, lang };
-      if (action === 'save') await api().archiveExam({ exam: a.exam, questions: qs, lang, forms: { [formId]: d.formlar[formId] } });
+      d.formlar[formId] = { t: Date.now(), qids: qs.map((q) => q.id), key: Object.fromEntries(qs.map(q => [q.id, a.isAnswered(q) ? q.correct : -1])), nOpt: a.S().optionCount, lang, marked: true };
+      if (action === 'save') await api().archiveExam({ className: EK.sinifNow(), exam: a.exam, questions: qs, lang, forms: { [formId]: d.formlar[formId] } });
       await sonucWrite(d);
       const html = formHtml({ lang, formId, n: qs.length, title: pickL(a.exam.title, lang), school: pickL(a.exam.school, lang), copies: Math.max(1, Math.min(200, +$('#omCopies', body).value || 1)) });
       const r = await api().makePdf({ html, pageNumbers: false, margins: { top: 0, bottom: 0, left: 0, right: 0 }, action, fileName: (a.examName(a.exam) || 'sinav').replace(/[\\/:*?"<>|]/g, '').slice(0, 50) + '-optik-form', noTemplate: true });
@@ -243,6 +257,10 @@
         ctx.strokeStyle = '#1f9d55'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(u * k, v * k, Math.hypot(u2 - u, v2 - v) * k + 2, 0, 7); ctx.stroke();
       }
       r.corners.forEach(([x, y]) => { ctx.fillStyle = 'rgba(31,95,191,.7)'; ctx.fillRect(x * k - 4, y * k - 4, 8, 8); });
+      r.regions = r.answers.map((_, i) => window.OMR.ansXY(i, 2)).map(([x, y]) => {
+        const [u, v] = r.map(x, y);
+        return [u / img.w, v / img.h];
+      });
       delete r.map;
     }
     return { r, thumb: c2.toDataURL('image/jpeg', 0.7) };
@@ -276,8 +294,17 @@
     // kitapçık formu: işaretlenen (karışık) şık → asıl şık
     f.qids.forEach((id, i) => { const v = r.answers[i]; ans[id] = f.perm && Array.isArray(f.perm[i]) && v >= 0 && f.perm[i][v] != null ? f.perm[i][v] : v; });
     const roster = rosterOf(d);
-    const rec = { id: Math.random().toString(36).slice(2, 10), t: Date.now(), formId, no: r.no, ad: roster.get(r.no) || '', answers: ans, thumb, file: name || '' };
-    d.okumalar.filter((x) => x.formId === formId && x.no && x.no === r.no && !x.gizli).forEach((x) => { x.gizli = true; x.yerine = rec.id; });
+    const sameStudent = d.okumalar.filter(x => r.no && x.no === r.no && !x.gizli);
+    const reasons = [
+      ...(sameStudent.some(x => x.formId === formId) ? ['omrRepeat'] : []),
+      ...(r.mark != null && r.mark !== window.OMR.formMark(formId) ? ['omrMismatch'] : []),
+      ...(r.mark == null && (f.marked || Object.keys(d.formlar).length > 1) ? ['omrUnverified'] : []),
+      ...(!/^\d+$/.test(r.no || '') || (roster.size && !roster.has(r.no)) ? ['omrCheckNo'] : [])
+    ];
+    const uncertain = (r.fills || []).flatMap((fills, i) => window.OMR.uncertain(fills, r.answers[i]) ? [i] : []);
+    if (uncertain.length) reasons.push('omrWeak');
+    const rec = { id: crypto.randomUUID(), t: Date.now(), formId, no: r.no, ad: roster.get(r.no) || '', answers: ans, thumb, file: name || '',
+      ...(reasons.length ? { reasons, uncertain, regions: r.regions, pending: true } : {}) };
     d.okumalar.push(rec);
     await sonucWrite(d);
     const score = Scores.score(f.qids, ans, choicesFor(a.exam, f.key, d.puanDuzeltmeleri));
@@ -301,18 +328,29 @@
     body.innerHTML = `<div class="row"><label>${esc(t('omrForm'))} <select class="in" id="orForm" style="width:auto">${forms.map(([id, f]) => `<option value="${id}">${id}${f.kitapcik ? ' · ' + esc(t('plKitapcik')) + ' ' + esc(f.kitapcik) : ''} · ${f.qids.length} ${esc(t('lbl_question'))} · ${esc(fmtD(f.t))}</option>`).join('')}</select></label>
       <button class="btn primary" id="orFile">${esc(t('omrRead'))}</button><button class="btn" id="orPhone">${esc(t('omrPhone'))}</button><button class="btn" id="orAn">${esc(t('anBtn'))}</button>
       <input type="file" id="orIn" multiple accept="image/*,application/pdf" style="display:none"></div>
-      <div id="orPhoneBox"></div><div class="bkinfo" id="orInfo"></div><div id="orList"></div>`;
+      <label><input id="orReview" type="checkbox"> ${esc(t('omrReviewQueue'))}</label>
+      <div class="row" id="orReviewCount"></div><div id="orPhoneBox"></div><div class="bkinfo" id="orInfo"></div><div id="orList"></div>`;
     const m = a.modal({ title: t('omrTitle'), body, wide: true, buttons: [{ label: t('close'), onClick: (c) => c() }], onClose: () => { window.__omrRefresh = null; } });
     const formSel = $('#orForm', body);
     const L = a.letters();
     const render = async () => {
       d = await sonucRead(ex.id);
       const fid = formSel.value; const f = d.formlar[fid];
+      const counts = new Map();
+      for (const row of d.okumalar) if (row.pending && !row.gizli) counts.set(row.formId, (counts.get(row.formId) || 0) + 1);
+      $('#orReviewCount', body).replaceChildren(...forms.filter(([id]) => counts.has(id)).map(([id, form]) => {
+        const button = document.createElement('button');
+        button.className = 'btn mini';
+        button.textContent = (form.kitapcik || id) + ' · ' + counts.get(id);
+        button.onclick = () => { formSel.value = id; $('#orReview', body).checked = true; render(); };
+        return button;
+      }));
       const choices = choicesFor(ex, f.key, d.puanDuzeltmeleri);
-      const list = d.okumalar.filter((x) => x.formId === fid).sort((x, y) => y.t - x.t);
+      const reviewOnly = $('#orReview', body).checked;
+      const list = d.okumalar.filter(x => x.formId === fid && (!reviewOnly || x.pending && !x.gizli)).sort((x, y) => y.t - x.t);
       const score = (x) => Scores.score(f.qids, x.answers, choices);
-      $('#orList', body).innerHTML = `<h4>${esc(t('omrList', { n: list.filter((x) => !x.gizli).length }))}</h4><table class="ortable"><thead><tr><th>${esc(t('omrNo'))}</th><th>${esc(t('omrName'))}</th><th>${esc(t('omrScore'))}</th><th>${esc(t('omrWrong'))}</th><th>${esc(t('omrBlank'))}</th><th>${esc(t('omrMulti'))}</th><th></th></tr></thead><tbody>${
-        list.map((x) => { const s = score(x); return `<tr class="${x.gizli ? 'gizli' : ''}"><td><input class="in" data-no="${x.id}" value="${esc(x.no)}" style="width:110px"></td><td><input class="in" data-ad="${x.id}" value="${esc(x.ad)}" dir="auto"></td><td><b>${s.c}</b>/${s.n}</td><td>${s.w}</td><td>${s.b}</td><td class="${s.mu ? 'bad' : ''}">${s.mu}</td><td><button class="btn mini" data-fix="${x.id}">${esc(t('omrFix'))}</button> <button class="btn mini" data-hide="${x.id}">${esc(t(x.gizli ? 'omrShow' : 'omrHide'))}</button></td></tr>`; }).join('')}</tbody></table>`;
+      $('#orList', body).innerHTML = `<h4>${esc(t('omrList', { n: list.filter((x) => !x.gizli && !x.pending).length }))}</h4><table class="ortable"><thead><tr><th>${esc(t('omrNo'))}</th><th>${esc(t('omrName'))}</th><th>${esc(t('omrScore'))}</th><th>${esc(t('omrWrong'))}</th><th>${esc(t('omrBlank'))}</th><th>${esc(t('omrMulti'))}</th><th></th></tr></thead><tbody>${
+        list.map((x) => { const s = score(x); return `<tr class="${x.gizli ? 'gizli' : ''}"><td><input class="in" data-no="${x.id}" value="${esc(x.no)}" style="width:110px"></td><td><input class="in" data-ad="${x.id}" value="${esc(x.ad)}" dir="auto"></td><td>${x.pending ? esc(x.reasons.map(k => t(k)).join(' · ')) : '<b>' + s.c + '</b>/' + s.n}</td><td>${s.w}</td><td>${s.b}</td><td class="${s.mu ? 'bad' : ''}">${s.mu}</td><td><button class="btn mini" data-fix="${x.id}">${esc(t('omrFix'))}</button> <button class="btn mini" data-hide="${x.id}">${esc(t(x.gizli ? 'omrShow' : 'omrHide'))}</button></td></tr>`; }).join('')}</tbody></table>`;
       const upd = async (id, fn) => { const dd = await sonucRead(ex.id); const x = dd.okumalar.find((y) => y.id === id); if (x) { fn(x); await sonucWrite(dd); } };
       $('#orList', body).querySelectorAll('[data-no]').forEach((el) => { el.onchange = () => upd(el.dataset.no, (x) => { x.no = el.value.trim(); }); });
       $('#orList', body).querySelectorAll('[data-ad]').forEach((el) => { el.onchange = () => upd(el.dataset.ad, (x) => { x.ad = el.value.trim(); }); });
@@ -321,13 +359,49 @@
         b.onclick = () => {
           const x = list.find((y) => y.id === b.dataset.fix); if (!x) return;
           const bd = document.createElement('div');
-          bd.innerHTML = `<div class="omrfix">${x.thumb ? `<img src="${x.thumb}" alt="">` : ''}<div class="omrgrid">${f.qids.map((id, i) => `<label class="${x.answers[id] === -2 ? 'bad' : choices(id).includes(x.answers[id]) ? 'ok' : ''}"><b>${i + 1}</b><select class="in" data-q="${id}"><option value="-1">–</option>${L.slice(0, 5).map((l, k) => `<option value="${k}"${x.answers[id] === k ? ' selected' : ''}>${l}</option>`).join('')}<option value="-2"${x.answers[id] === -2 ? ' selected' : ''}>✱</option></select></label>`).join('')}</div></div>`;
-          a.modal({ title: `${t('omrFix')} — ${x.no || '?'} ${x.ad || ''}`, body: bd, wide: true, buttons: [{ label: t('cancel'), onClick: (c) => c() }, { label: t('save'), cls: 'primary', onClick: async (c) => { const ans = {}; bd.querySelectorAll('[data-q]').forEach((s) => { ans[s.dataset.q] = +s.value; }); await upd(x.id, (y) => { y.answers = ans; y.elle = true; }); c(); render(); } }] });
+          const displayed = (value, index) => value >= 0 && f.perm?.[index] ? f.perm[index].indexOf(value) : value;
+          const optionLetters = window.LETTERS[f.lang] || L;
+          bd.innerHTML = `<div class="omrfix">${x.thumb ? `<img src="${x.thumb}" alt="">` : ''}<div class="omrgrid">${f.qids.map((id, i) => `<label class="${x.answers[id] === -2 ? 'bad' : choices(id).includes(x.answers[id]) ? 'ok' : ''}"><b>${i + 1}</b>${x.uncertain?.includes(i) ? ' ⚠' : ''}<select class="in" data-q="${id}"><option value="-1">–</option>${optionLetters.slice(0, f.nOpt || 5).map((l, k) => `<option value="${k}"${displayed(x.answers[id], i) === k ? ' selected' : ''}>${l}</option>`).join('')}<option value="-2"${x.answers[id] === -2 ? ' selected' : ''}>✱</option></select></label>`).join('')}</div></div>`;
+          if (x.pending) bd.insertAdjacentHTML('afterbegin', '<p>' + esc(x.reasons.map(k => t(k)).join(' · ')) + '</p>');
+          const photo = $('img', bd);
+          const preview = document.createElement('canvas');
+          const summary = document.createElement('p');
+          preview.width = 480; preview.height = 120; preview.hidden = true;
+          if (photo) photo.before(summary, preview);
+          bd.querySelectorAll('[data-q]').forEach((input, i) => {
+            const focus = () => {
+              const value = displayed(x.answers[input.dataset.q], i);
+              summary.textContent = t('omrDetected') + ' ' + (i + 1) + ' · ' + (optionLetters[value] || (value === -2 ? '✱' : '–'));
+              const region = x.regions?.[i];
+              if (!region || !photo?.naturalWidth) return;
+              const w = photo.naturalWidth * 0.20, h = w / 4;
+              preview.getContext('2d').drawImage(photo, region[0] * photo.naturalWidth - w / 2, region[1] * photo.naturalHeight - h / 2, w, h, 0, 0, preview.width, preview.height);
+              preview.hidden = false;
+            };
+            input.addEventListener('focus', focus);
+          });
+          a.modal({ title: `${t('omrFix')} — ${x.no || '?'} ${x.ad || ''}`, body: bd, wide: true, buttons: [
+            { label: t('cancel'), onClick: close => close() },
+            { label: t(x.pending ? 'omrApprove' : 'save'), cls: 'primary', onClick: async close => {
+              if (x.reasons?.includes('omrMismatch')) { a.toast(t('omrMismatch'), 'warn'); return; }
+              const dd = await sonucRead(ex.id);
+              const row = dd.okumalar.find(y => y.id === x.id);
+              if (!row) return;
+              if (row.pending && !/^\d+$/.test(row.no)) { a.toast(t('omrCheckNo'), 'warn'); return; }
+              row.answers = Object.fromEntries([...bd.querySelectorAll('[data-q]')].map((input, i) => [input.dataset.q, +input.value >= 0 && f.perm?.[i] ? f.perm[i][+input.value] : +input.value]));
+              if (row.pending && row.no) dd.okumalar.filter(y => y !== row && y.formId === row.formId && y.no === row.no && !y.pending && !y.gizli)
+                .forEach(y => { y.gizli = true; y.yerine = row.id; });
+              row.pending = false;
+              row.elle = true;
+              await sonucWrite(dd);
+              close(); render();
+            } }
+          ] });
         };
       });
     };
     window.__omrRefresh = () => render();
-    formSel.onchange = render;
+    formSel.onchange = $('#orReview', body).onchange = render;
     $('#orFile', body).onclick = () => $('#orIn', body).click();
     $('#orAn', body).onclick = () => { m.close(); analysisModal(); };
     $('#orIn', body).onchange = async (e) => {
@@ -377,7 +451,7 @@
       const { r, thumb } = await readDataUrl(image, f.qids.length);
       if (!r.ok) { api().canli.scanResult(id, { ok: true, read: false, error: t('omrErr_' + r.err) }); return; }
       const x = await addReading(a.exam.id, fid, r, thumb, 'telefon');
-      api().canli.scanResult(id, { ok: true, read: true, no: x.rec.no, ad: x.rec.ad, d: x.d, n: x.n });
+      api().canli.scanResult(id, { ok: true, read: !x.rec.pending, error: x.rec.pending ? t('omrReviewQueue') : undefined, no: x.rec.no, ad: x.rec.ad, d: x.d, n: x.n });
       if (window.__omrRefresh) window.__omrRefresh(); else a.toast(`📷 ${x.rec.no || '?'}: ${x.d}/${x.n}`, 'ok');
     } catch (e) { api().canli.scanResult(id, { ok: true, read: false, error: e.message }); }
   }
@@ -422,10 +496,11 @@
         if (checks.errors.length) { $('#lvErr', body).textContent = checks.errors.join(' • '); return; }
         if (checks.warnings.length && !await a.confirmBox(checks.warnings.join(' • '))) return;
         const payload = livePayload(o);
-        try { await api().archiveExam({ exam: a.exam, questions: o.qs, lang: o.lang, live: payload }); }
-        catch (error) { $('#lvErr', body).textContent = error.message; return; }
+        const snapshot = structuredClone({ className: EK.sinifNow(), exam: a.exam, questions: o.qs, lang: payload.lang, live: payload });
         const r = await api().canli.start(payload);
         if (!r.ok) { $('#lvErr', body).textContent = t('liveErr', { e: r.error }); return; }
+        try { await api().archiveExam({ ...snapshot, liveSessionId: r.data.id }); }
+        catch (error) { a.toast(error.message, 'err'); }
         if (EK.markUsed) EK.markUsed(o.qs.map((q) => q.id), a.examName(a.exam));
         show(r.data);
       };
@@ -478,12 +553,12 @@
         const qids = s.questions.map(q => q.id);
         const optionCounts = Object.fromEntries(s.questions.map(q => [q.id, q.options.length]));
         srcs.push({ id: 'c:' + s.id, kind: 'live', label: t('anSrcLive', { t: fmtD(s.createdAt), n: Object.keys(s.students).length }), t: s.createdAt,
-          rows: Object.values(s.students).map((st) => ({ ad: st.ad, no: st.no, src: 'live', answers: st.answers, key: s.key, optionCounts, qids })) });
+          rows: Object.values(s.students).map((st) => ({ ad: st.ad, no: st.no, src: 'live', liveSessionId: s.id, answers: st.answers, key: s.key, optionCounts, qids })) });
       }
     } catch { /* yok */ }
     const d = await sonucRead(ex.id);
-    const ok = d.okumalar.filter((x) => !x.gizli && d.formlar[x.formId]);
-    if (ok.length) srcs.push({ id: 'o', kind: 'omr', label: t('anSrcOmr', { n: ok.length }), t: Math.max(...ok.map((x) => x.t)), rows: ok.map((x) => ({ ad: x.ad, no: x.no, src: 'omr', answers: x.answers, key: d.formlar[x.formId].key, nOpt: d.formlar[x.formId].nOpt, qids: d.formlar[x.formId].qids })) });
+    const ok = d.okumalar.filter((x) => !x.gizli && !x.pending && d.formlar[x.formId]);
+    if (ok.length) srcs.push({ id: 'o', kind: 'omr', label: t('anSrcOmr', { n: ok.length }), t: Math.max(...ok.map((x) => x.t)), rows: ok.map((x) => ({ ad: x.ad, no: x.no, src: 'omr', formId: x.formId, answers: x.answers, key: d.formlar[x.formId].key, nOpt: d.formlar[x.formId].nOpt, qids: d.formlar[x.formId].qids })) });
     return { srcs: srcs.sort((x, y) => y.t - x.t), history: d.puanDuzeltmeleri ?? [] };
   }
   function analyse(ex, rows, history = []) {
@@ -716,7 +791,7 @@
   try { if (window.api && window.api.canli) window.api.canli.onScan((x) => onScan(x)); } catch { /* yok */ }
 
   EK._omrForm = omrFormModal;
-  Object.assign(EK, { omrReadModal, liveModal, analysisModal, analyse, formHtml, livePayload, sonucRead, sonucWrite, examQsFor });
+  Object.assign(EK, { omrReadModal, liveModal, analysisModal, analyse, collect, formHtml, livePayload, sonucRead, sonucWrite, examQsFor });
   EK.addSide('btnEkLive', () => t('liveBtn'), liveModal);
   EK.addSide('btnEkOmr', () => t('omrBtn'), () => omrFormModal());
   EK.addSide('btnEkAn', () => t('anBtn'), analysisModal);

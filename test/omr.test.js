@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const OMR = require('../uygulama/renderer/omr.js');
 
 // mm → piksel: hafif döndürülmüş, perspektifli "fotoğraf"
-function makePhoto({ answers, no, rot = 0.04, persp = 0.00012, W = 1300, H = 1800, noise = 18, light = true }) {
+function makePhoto({ answers, no, formId, rot = 0.04, persp = 0.00012, W = 1300, H = 1800, noise = 18, light = true }) {
   const g = new Uint8Array(W * H).fill(0);
   // kâğıt dışı koyu masa
   for (let i = 0; i < g.length; i++) g[i] = 60;
@@ -43,6 +43,15 @@ function makePhoto({ answers, no, rot = 0.04, persp = 0.00012, W = 1300, H = 180
     for (let y = Math.max(0, ay); y < Math.min(H, by); y++) for (let x = Math.max(0, ax); x < Math.min(W, bx); x++) { const v = f(MX[y * W + x], MY[y * W + x]); if (v != null) g[y * W + x] = v; }
   };
   L.fid.pos.forEach(([fx, fy]) => box(fx, fy, fx + L.fid.size, fy + L.fid.size, (mx, my) => (mx >= fx && mx <= fx + L.fid.size && my >= fy && my <= fy + L.fid.size ? 25 : null)));
+  if (formId) {
+    const mark = OMR.formMark(formId);
+    for (let i = 0; i < 24; i++) {
+      if (!(mark & (1 << (23 - i)))) continue;
+      const [x, y] = OMR.formMarkXY(i);
+      box(x - 1.15, y - 1.15, x + 1.15, y + 1.15,
+        (mx, my) => Math.abs(mx - x) <= 1.15 && Math.abs(my - y) <= 1.15 ? 15 : null);
+    }
+  }
   for (const [bx, by, f] of bubbles) {
     box(bx - L.r - 0.5, by - L.r - 0.5, bx + L.r + 0.5, by + L.r + 0.5, (mx, my) => {
       const d = Math.hypot(mx - bx, my - by);
@@ -88,4 +97,14 @@ test('optik form: köşe kareleri yoksa okunmaz', () => {
   const r = OMR.read({ gray: g, w: 800, h: 1000 }, 20);
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.err, 'CORNERS');
+});
+
+test('optik form: kitapçık kodu perspektifli fotoğrafta eşleşir; silik ve çift işaret inceleme ister', () => {
+  const img = makePhoto({ answers: [1, -2, -1], no: '1023', formId: 'KA12345', rot: 0.11, noise: 28 });
+  const result = OMR.read(img, 3);
+  assert.equal(result.mark, OMR.formMark('KA12345'));
+  assert.notEqual(result.mark, OMR.formMark('KB12345'));
+  assert.equal(OMR.uncertain(result.fills[1], result.answers[1]), true);
+  assert.equal(OMR.uncertain(result.fills[2], result.answers[2]), false);
+  assert.equal(OMR.uncertain([0.38, 0.09, 0, 0, 0], -1), true);
 });
